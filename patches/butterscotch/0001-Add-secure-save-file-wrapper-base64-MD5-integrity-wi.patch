@@ -1,0 +1,188 @@
+From 35b396cbe274790b0747283524ab27159784a44e Mon Sep 17 00:00:00 2001
+From: twinport-spike <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 04:54:28 +0100
+Subject: [PATCH 1/5] Add secure save file wrapper (base64 + MD5 integrity)
+ with native test
+
+---
+ src/secure_save.c                    | 62 ++++++++++++++++++++++++++++
+ src/secure_save.h                    | 21 ++++++++++
+ tests/native/run_secure_save_test.sh |  8 ++++
+ tests/native/secure_save_test.c      | 53 ++++++++++++++++++++++++
+ 4 files changed, 144 insertions(+)
+ create mode 100644 src/secure_save.c
+ create mode 100644 src/secure_save.h
+ create mode 100755 tests/native/run_secure_save_test.sh
+ create mode 100644 tests/native/secure_save_test.c
+
+diff --git a/src/secure_save.c b/src/secure_save.c
+new file mode 100644
+index 0000000..a85d815
+--- /dev/null
++++ b/src/secure_save.c
+@@ -0,0 +1,62 @@
++#include "secure_save.h"
++
++#include <ctype.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "base64.h"
++#include "md5.h"
++
++#define SECURE_SAVE_HASH_LEN 16
++static const char SECURE_SAVE_SALT[] = "butterscotch-secure-save-v1";
++
++static void secureSaveHash(const uint8_t* body, size_t bodyLen, unsigned char digest[SECURE_SAVE_HASH_LEN]) {
++    MD5_CTX ctx;
++    MD5Init(&ctx);
++    MD5Update(&ctx, (unsigned char*) SECURE_SAVE_SALT, (unsigned int) (sizeof(SECURE_SAVE_SALT) - 1));
++    if (bodyLen > 0) MD5Update(&ctx, (unsigned char*) body, (unsigned int) bodyLen);
++    MD5Final(digest, &ctx);
++}
++
++char* SecureSave_encode(const uint8_t* body, size_t bodyLen) {
++    size_t rawLen = SECURE_SAVE_HASH_LEN + bodyLen;
++    unsigned char* raw = (unsigned char*) malloc(rawLen);
++    if (raw == NULL) return NULL;
++    secureSaveHash(body, bodyLen, raw);
++    if (bodyLen > 0) memcpy(raw + SECURE_SAVE_HASH_LEN, body, bodyLen);
++
++    char* text = (char*) malloc(BASE64_ENCODE_OUT_SIZE(rawLen));
++    if (text != NULL) base64_encode(raw, (unsigned int) rawLen, text);
++    free(raw);
++    return text;
++}
++
++bool SecureSave_decode(const char* text, size_t textLen, uint8_t** outBody, size_t* outLen) {
++    while (textLen > 0 && isspace((unsigned char) *text)) { text++; textLen--; }
++    while (textLen > 0 && isspace((unsigned char) text[textLen - 1])) textLen--;
++    if (textLen == 0 || (textLen % 4) != 0) return false;
++
++    for (size_t i = 0; i < textLen; i++) {
++        char c = text[i];
++        bool ok = isalnum((unsigned char) c) || c == '+' || c == '/' || (c == '=' && i + 2 >= textLen);
++        if (!ok) return false;
++    }
++
++    unsigned char* raw = (unsigned char*) malloc(BASE64_DECODE_OUT_SIZE(textLen) + 1);
++    if (raw == NULL) return false;
++    size_t rawLen = base64_decode(text, (unsigned int) textLen, raw);
++    if (rawLen < SECURE_SAVE_HASH_LEN) { free(raw); return false; }
++
++    size_t bodyLen = rawLen - SECURE_SAVE_HASH_LEN;
++    unsigned char digest[SECURE_SAVE_HASH_LEN];
++    secureSaveHash(raw + SECURE_SAVE_HASH_LEN, bodyLen, digest);
++    if (memcmp(digest, raw, SECURE_SAVE_HASH_LEN) != 0) { free(raw); return false; }
++
++    uint8_t* body = (uint8_t*) malloc(bodyLen > 0 ? bodyLen : 1);
++    if (body == NULL) { free(raw); return false; }
++    if (bodyLen > 0) memcpy(body, raw + SECURE_SAVE_HASH_LEN, bodyLen);
++    free(raw);
++    *outBody = body;
++    *outLen = bodyLen;
++    return true;
++}
+diff --git a/src/secure_save.h b/src/secure_save.h
+new file mode 100644
+index 0000000..aa223eb
+--- /dev/null
++++ b/src/secure_save.h
+@@ -0,0 +1,21 @@
++#ifndef _BS_SECURE_SAVE_H_
++#define _BS_SECURE_SAVE_H_
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdbool.h>
++
++// On-disk wrapper used by ds_map_secure_save / ds_map_secure_load.
++//
++// File = base64( MD5(salt || body) [16 bytes] || body ), where body is the binary ds_map_write payload.
++// This is Butterscotch's own format: GameMaker's real format is undocumented and tied to the device it was written on.
++// See spikes/v2-butterscotch-saves/README.md in the Twinport core repo for the research.
++
++// Returns a malloc'd NUL-terminated text blob, or nullptr on allocation failure.
++char* SecureSave_encode(const uint8_t* body, size_t bodyLen);
++
++// Validates the base64 text and the integrity hash. On success returns true and sets *outBody (malloc'd, may be a
++// non-null zero-length allocation) and *outLen. Leading/trailing ASCII whitespace is ignored.
++bool SecureSave_decode(const char* text, size_t textLen, uint8_t** outBody, size_t* outLen);
++
++#endif /* _BS_SECURE_SAVE_H_ */
+diff --git a/tests/native/run_secure_save_test.sh b/tests/native/run_secure_save_test.sh
+new file mode 100755
+index 0000000..71b6890
+--- /dev/null
++++ b/tests/native/run_secure_save_test.sh
+@@ -0,0 +1,8 @@
++#!/bin/sh
++# Builds and runs the native secure-save wrapper test with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/secure_save_test"
++cc -std=c11 -Wall -Wextra -Isrc -Ivendor/md5 -Ivendor/base64 \
++   tests/native/secure_save_test.c src/secure_save.c vendor/md5/md5.c vendor/base64/base64.c -o "$OUT"
++"$OUT"
+diff --git a/tests/native/secure_save_test.c b/tests/native/secure_save_test.c
+new file mode 100644
+index 0000000..0295837
+--- /dev/null
++++ b/tests/native/secure_save_test.c
+@@ -0,0 +1,53 @@
++// Native unit test for the ds_map_secure_save file wrapper (src/secure_save.c).
++// Build+run: tests/native/run_secure_save_test.sh
++#include "secure_save.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++int main(void) {
++    // Round trip, various sizes including 0 and non-multiples of 3 (base64 padding).
++    for (size_t len = 0; len < 40; len++) {
++        uint8_t body[40];
++        for (size_t i = 0; i < len; i++) body[i] = (uint8_t) (i * 37 + 11);
++        char* text = SecureSave_encode(body, len);
++        CHECK(text != NULL);
++        uint8_t* out = NULL; size_t outLen = 0;
++        CHECK(SecureSave_decode(text, strlen(text), &out, &outLen));
++        CHECK(outLen == len);
++        CHECK(len == 0 || memcmp(out, body, len) == 0);
++        free(out); free(text);
++    }
++
++    // Trailing newline / CRLF is tolerated.
++    {
++        const uint8_t body[] = {1, 2, 3, 4, 5};
++        char* text = SecureSave_encode(body, sizeof body);
++        size_t n = strlen(text);
++        char* nl = malloc(n + 3);
++        memcpy(nl, text, n); nl[n] = '\r'; nl[n + 1] = '\n'; nl[n + 2] = 0;
++        uint8_t* out = NULL; size_t outLen = 0;
++        CHECK(SecureSave_decode(nl, n + 2, &out, &outLen) && outLen == 5);
++        free(out); free(nl);
++
++        // Tampering with one payload character must fail the integrity check.
++        char* bad = strdup(text);
++        size_t pos = n - 6; // inside the body portion
++        bad[pos] = (bad[pos] == 'A') ? 'B' : 'A';
++        out = NULL;
++        CHECK(!SecureSave_decode(bad, strlen(bad), &out, &outLen));
++        free(bad);
++
++        // Garbage and truncated input are rejected.
++        CHECK(!SecureSave_decode("", 0, &out, &outLen));
++        CHECK(!SecureSave_decode("not base64 !!!", 14, &out, &outLen));
++        CHECK(!SecureSave_decode("AAAA", 4, &out, &outLen));
++        free(text);
++    }
++
++    if (failures == 0) printf("secure_save_test: all passed\n");
++    return failures != 0;
++}
+-- 
+2.50.1 (Apple Git-155)
+

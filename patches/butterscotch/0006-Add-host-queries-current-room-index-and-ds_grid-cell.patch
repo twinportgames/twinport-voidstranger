@@ -1,0 +1,103 @@
+From 088810b1f09437ab4789e2519786c79800c2024c Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 10:20:14 +0100
+Subject: [PATCH] Add host queries: current room index and ds_grid cell peek
+ (Twinport companion)
+
+---
+ src/android/main.c | 23 +++++++++++++++++++++++
+ src/vm_builtins.c  | 24 ++++++++++++++++++++++++
+ src/vm_builtins.h  |  3 +++
+ 3 files changed, 50 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index b5b2356..8289a54 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -10,6 +10,7 @@
+ #include "common.h"
+ #include "data_win.h"
+ #include "runner.h"
++#include "vm_builtins.h"
+ #include "overlay_file_system.h"
+ #include "ma_audio_system.h"
+ #include "noop_audio_system.h"
+@@ -175,6 +176,28 @@ JNIEXPORT jstring JNICALL JNI_FN(getRoomName)(MAYBE_UNUSED JNIEnv* env, MAYBE_UN
+     return (*env)->NewStringUTF(env, runner->dataWin->room.rooms[roomIndex].name);
+ }
+ 
++// Twinport: index of the running room, or -1 before the first room is up. Render thread only.
++JNIEXPORT jint JNICALL JNI_FN(getCurrentRoomIndex)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return -1;
++    return runner->currentRoomIndex;
++}
++
++// Twinport: reads one numeric ds_grid cell held in a self variable of an object's first live instance (see VMBuiltins_peekObjectGridCell).
++// Returns NaN when it is not available. Render thread only.
++JNIEXPORT jdouble JNICALL JNI_FN(peekObjectGridCell)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject, jstring jVar, jint x, jint y) {
++    Runner* runner = gRunner;
++    double result = 0.0 / 0.0;
++    if (runner == nullptr || runner->currentRoom == nullptr) return result;
++    const char* object = (*env)->GetStringUTFChars(env, jObject, nullptr);
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double value = 0.0;
++    if (VMBuiltins_peekObjectGridCell(runner, object, var, x, y, &value)) result = value;
++    (*env)->ReleaseStringUTFChars(env, jObject, object);
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    return result;
++}
++
+ JNIEXPORT void JNICALL JNI_FN(gotoRoom)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jint roomIndex) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index f0f799d..93311ec 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24721,6 +24721,30 @@ static RValue builtin_physics_raycast(VMContext* ctx, RValue* args, int32_t coun
+ 
+ // ===[ REGISTRATION ]===
+ 
++// Host query (Twinport): reads one cell of a ds_grid that a live instance keeps in a self variable, without running any GML.
++// Must be called from the render thread (the same thread that runs Runner_step). Returns false when the object, instance, variable or cell does not exist or is not numeric.
++bool VMBuiltins_peekObjectGridCell(Runner* runner, const char* objectName, const char* varName, int32_t x, int32_t y, double* out) {
++    if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return false;
++    int32_t objIndex = -1;
++    repeat(runner->dataWin->objt.count, i) {
++        const char* name = runner->dataWin->objt.objects[i].name;
++        if (name != nullptr && strcmp(name, objectName) == 0) { objIndex = (int32_t) i; break; }
++    }
++    if (objIndex < 0 || arrlen(runner->instancesByObject[objIndex]) == 0) return false;
++    Instance* inst = runner->instancesByObject[objIndex][0];
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue gridId = Instance_getSelfVar(inst, ctx->varNameMap[slot].value);
++    if (gridId.type != RVALUE_REAL && gridId.type != RVALUE_INT32) return false;
++    DsGrid* grid = dsGridGet(runner, RValue_toInt32(gridId));
++    if (grid == nullptr || 0 > x || 0 > y || x >= grid->width || y >= grid->height) return false;
++    RValue cell = grid->items[x + (y * grid->width)];
++    if (cell.type != RVALUE_REAL && cell.type != RVALUE_INT32) return false;
++    *out = (double) RValue_toReal(cell);
++    return true;
++}
++
+ void VMBuiltins_registerAll(VMContext* ctx) {
+     requireMessage(!ctx->registeredBuiltinFunctions, "Attempting to register all VMBuiltins, but it was already registered!");
+     ctx->registeredBuiltinFunctions = true;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 1076acc..965be43 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -293,4 +293,7 @@ void VMBuiltins_checkIfBuiltinVarTableIsSorted(void);
+ RValue VMBuiltins_getVariable(VMContext* ctx, Instance* inst, int16_t builtinVarId, const char* name, int32_t arrayIndex);
+ void VMBuiltins_setVariable(VMContext* ctx, Instance* inst, int16_t builtinVarId, const char* name, RValue val, int32_t arrayIndex);
+ 
++// Twinport host query: one numeric cell of a ds_grid held in a self variable of the first live instance of an object. Render thread only.
++bool VMBuiltins_peekObjectGridCell(struct Runner* runner, const char* objectName, const char* varName, int32_t x, int32_t y, double* out);
++
+ #endif /* _BS_VM_BUILTINS_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

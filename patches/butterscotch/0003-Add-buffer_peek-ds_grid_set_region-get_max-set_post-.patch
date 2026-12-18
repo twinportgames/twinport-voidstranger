@@ -1,0 +1,215 @@
+From c85b5451206ef7d442d69bd288a5ae655f52f912 Mon Sep 17 00:00:00 2001
+From: twinport-spike <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 04:57:08 +0100
+Subject: [PATCH 3/5] Add buffer_peek, ds_grid_set_region/get_max/set_post,
+ date_minute_span, audio_group_stop_all, Steam and prefetch stubs
+
+---
+ src/vm_builtins.c | 128 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 128 insertions(+)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 502c30f..f0f799d 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -6148,6 +6148,71 @@ static RValue builtin_ds_grid_copy(VMContext* ctx, RValue* args, MAYBE_UNUSED in
+     return RValue_makeUndefined();
+ }
+ 
++// ds_grid_set_post(grid, x, y, value): undocumented accessor helper (see ds_map_set_post). Sets the cell, returns the OLD value.
++static RValue builtin_ds_grid_set_post(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_set_post", 4, RValue_makeUndefined());
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeUndefined();
++    int32_t x = RValue_toInt32(args[1]);
++    int32_t y = RValue_toInt32(args[2]);
++    if (0 > x || 0 > y || x >= grid->width || y >= grid->height) return RValue_makeUndefined();
++
++    RValue* slot = &grid->items[x + (y * grid->width)];
++    RValue old = *slot;
++    *slot = RValue_makeIndependent(args[3]);
++    return old; // ownership of the old value moves to the caller
++}
++
++// Clamps the inclusive region (x1,y1)-(x2,y2) to the grid, ordering the corners. Returns false if it is empty.
++static bool dsGridClampRegion(DsGrid* grid, RValue* args, int32_t* x1, int32_t* y1, int32_t* x2, int32_t* y2) {
++    int32_t ax = RValue_toInt32(args[0]), ay = RValue_toInt32(args[1]);
++    int32_t bx = RValue_toInt32(args[2]), by = RValue_toInt32(args[3]);
++    *x1 = ax < bx ? ax : bx; *x2 = ax < bx ? bx : ax;
++    *y1 = ay < by ? ay : by; *y2 = ay < by ? by : ay;
++    if (*x1 < 0) *x1 = 0;
++    if (*y1 < 0) *y1 = 0;
++    if (*x2 >= grid->width) *x2 = grid->width - 1;
++    if (*y2 >= grid->height) *y2 = grid->height - 1;
++    return *x1 <= *x2 && *y1 <= *y2;
++}
++
++// ds_grid_set_region(grid, x1, y1, x2, y2, value): sets every cell in the inclusive region.
++static RValue builtin_ds_grid_set_region(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_set_region", 6, RValue_makeUndefined());
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeUndefined();
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeUndefined();
++    for (int32_t y = y1; y <= y2; y++) {
++        for (int32_t x = x1; x <= x2; x++) {
++            RValue* slot = &grid->items[x + (y * grid->width)];
++            RValue_free(slot);
++            *slot = RValue_makeIndependent(args[5]);
++        }
++    }
++    return RValue_makeUndefined();
++}
++
++// ds_grid_get_max(grid, x1, y1, x2, y2): largest numeric cell in the inclusive region (non-numeric cells are ignored, 0 if none).
++static RValue builtin_ds_grid_get_max(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_grid_get_max", 5, RValue_makeReal(0.0));
++    DsGrid* grid = dsGridGet(ctx->runner, RValue_toInt32(args[0]));
++    if (grid == nullptr) return RValue_makeReal(0.0);
++    int32_t x1, y1, x2, y2;
++    if (!dsGridClampRegion(grid, &args[1], &x1, &y1, &x2, &y2)) return RValue_makeReal(0.0);
++    bool found = false;
++    GMLReal best = 0.0;
++    for (int32_t y = y1; y <= y2; y++) {
++        for (int32_t x = x1; x <= x2; x++) {
++            RValue* cell = &grid->items[x + (y * grid->width)];
++            if (cell->type == RVALUE_STRING || cell->type == RVALUE_UNDEFINED) continue;
++            GMLReal v = RValue_toReal(*cell);
++            if (!found || v > best) { best = v; found = true; }
++        }
++    }
++    return RValue_makeReal(best);
++}
++
+ static RValue jsonDecodeValue(VMContext* ctx, JsonValue* json);
+ 
+ static uint8_t* dsHexDecode(const char* hex, int32_t* outLen) {
+@@ -7935,6 +8000,19 @@ STUB_RETURN_ZERO(steam_file_exists)
+ STUB_RETURN_UNDEFINED(steam_file_write)
+ STUB_RETURN_UNDEFINED(steam_file_read)
+ STUB_RETURN_ZERO(steam_get_persona_name)
++STUB_RETURN_FALSE(steam_get_achievement)
++STUB_RETURN_UNDEFINED(steam_set_achievement)
++STUB_RETURN_UNDEFINED(steam_clear_achievement)
++STUB_RETURN_FALSE(steam_utils_is_steam_running_on_steam_deck)
++STUB_RETURN_UNDEFINED(steam_update)
++STUB_RETURN_FALSE(steam_is_screenshot_requested)
++STUB_RETURN_UNDEFINED(steam_send_screenshot)
++STUB_RETURN_UNDEFINED(steam_shutdown)
++
++// Texture/sprite prefetch hints and display_reset have no meaning for this runner.
++STUB_RETURN_UNDEFINED(texture_prefetch)
++STUB_RETURN_UNDEFINED(sprite_prefetch)
++STUB_RETURN_UNDEFINED(display_reset)
+ 
+ // ===[ fmod extension functions ]===
+ 
+@@ -8641,6 +8719,15 @@ static RValue builtin_audio_group_is_loaded(VMContext* ctx, RValue* args, MAYBE_
+     return RValue_makeBool(loaded);
+ }
+ 
++// audio_group_stop_all(group): the audio backends have no per-group stop, so this stops every sound (superset of the group).
++static RValue builtin_audio_group_stop_all(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
++    logStubbedFunction(ctx, "audio_group_stop_all");
++    AudioSystem* audio = ctx->runner->audioSystem;
++    if (audio == nullptr) return RValue_makeUndefined();
++    audio->vtable->stopAll(audio);
++    return RValue_makeUndefined();
++}
++
+ static RValue builtin_audio_play_music(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
+     if (ctx->dataWin->gen8.wadVersion >= 14) {
+         logWarn("VM: [%s] audio_play_music is no-op in WAD version 14+!\n", VM_getCurrentCallFrameCodeName(ctx));
+@@ -11394,6 +11481,22 @@ static RValue builtin_buffer_read(MAYBE_UNUSED VMContext* ctx, RValue* args, MAY
+     return result;
+ }
+ 
++// buffer_peek(buffer, offset, type): like buffer_read at an explicit offset, without moving the seek position.
++static RValue builtin_buffer_peek(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("buffer_peek", 3, RValue_makeReal(0.0));
++    GmlBuffer* buf = gmlBufferGet(ctx->runner, RValue_toInt32(args[0]));
++    if (buf == nullptr) return RValue_makeReal(0.0);
++    int32_t savedPosition = buf->position;
++    int32_t offset = RValue_toInt32(args[1]);
++    if (0 > offset) return RValue_makeReal(0.0);
++    buf->position = offset;
++    RValue readArgs[2] = { args[0], args[2] };
++    RValue result = builtin_buffer_read(ctx, readArgs, 2);
++    buf = gmlBufferGet(ctx->runner, RValue_toInt32(args[0]));
++    if (buf != nullptr) buf->position = savedPosition;
++    return result;
++}
++
+ static RValue builtin_buffer_seek(MAYBE_UNUSED VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
+     Runner* runner = ctx->runner;
+     int32_t id = RValue_toInt32(args[0]);
+@@ -15351,6 +15454,14 @@ static RValue builtin_date_second_span(VMContext* ctx, RValue* args, int32_t arg
+     return RValue_makeReal(GMLReal_fabs(diff));
+ }
+ 
++// date_minute_span(date1, date2): minutes between two datetimes (datetimes are fractional days), always positive.
++static RValue builtin_date_minute_span(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("date_minute_span", 2, RValue_makeUndefined());
++    (void) ctx;
++    GMLReal diff = RValue_toReal(args[1]) - RValue_toReal(args[0]);
++    return RValue_makeReal(GMLReal_fabs(diff) * 1440.0);
++}
++
+ static RValue builtin_date_set_timezone(VMContext* ctx, RValue* args, int32_t argCount) {
+     REQUIRE_ARGC_AT_LEAST("date_set_timezone", 1, RValue_makeUndefined());
+     ctx->runner->dateTimeLocal = RValue_toInt32(args[0]) == 0;
+@@ -25117,6 +25228,9 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "ds_grid_add", builtin_ds_grid_add);
+     VM_registerBuiltin(ctx, "ds_grid_resize", builtin_ds_grid_resize);
+     VM_registerBuiltin(ctx, "ds_grid_copy", builtin_ds_grid_copy);
++    VM_registerBuiltin(ctx, "ds_grid_set_post", builtin_ds_grid_set_post);
++    VM_registerBuiltin(ctx, "ds_grid_set_region", builtin_ds_grid_set_region);
++    VM_registerBuiltin(ctx, "ds_grid_get_max", builtin_ds_grid_get_max);
+     VM_registerBuiltin(ctx, "ds_grid_read", builtin_ds_grid_read);
+     VM_registerBuiltin(ctx, "ds_grid_write", builtin_ds_grid_write);
+ 
+@@ -25193,6 +25307,17 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "steam_file_write", builtin_steam_file_write);
+     VM_registerBuiltin(ctx, "steam_file_read", builtin_steam_file_read);
+     VM_registerBuiltin(ctx, "steam_get_persona_name", builtin_steam_get_persona_name);
++    VM_registerBuiltin(ctx, "steam_get_achievement", builtin_steam_get_achievement);
++    VM_registerBuiltin(ctx, "steam_set_achievement", builtin_steam_set_achievement);
++    VM_registerBuiltin(ctx, "steam_clear_achievement", builtin_steam_clear_achievement);
++    VM_registerBuiltin(ctx, "steam_utils_is_steam_running_on_steam_deck", builtin_steam_utils_is_steam_running_on_steam_deck);
++    VM_registerBuiltin(ctx, "steam_update", builtin_steam_update);
++    VM_registerBuiltin(ctx, "steam_is_screenshot_requested", builtin_steam_is_screenshot_requested);
++    VM_registerBuiltin(ctx, "steam_send_screenshot", builtin_steam_send_screenshot);
++    VM_registerBuiltin(ctx, "steam_shutdown", builtin_steam_shutdown);
++    VM_registerBuiltin(ctx, "texture_prefetch", builtin_texture_prefetch);
++    VM_registerBuiltin(ctx, "sprite_prefetch", builtin_sprite_prefetch);
++    VM_registerBuiltin(ctx, "display_reset", builtin_display_reset);
+ 
+     // Audio
+     VM_registerBuiltin(ctx, "audio_system_is_available", builtin_audio_system_is_available);
+@@ -25225,6 +25350,7 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "audio_group_load", builtin_audio_group_load);
+     VM_registerBuiltin(ctx, "audio_group_set_gain", builtin_audio_group_set_gain);
+     VM_registerBuiltin(ctx, "audio_group_is_loaded", builtin_audio_group_is_loaded);
++    VM_registerBuiltin(ctx, "audio_group_stop_all", builtin_audio_group_stop_all);
+     if (!isGMS2) {
+         VM_registerBuiltin(ctx, "audio_play_music", builtin_audio_play_music);
+         VM_registerBuiltin(ctx, "audio_stop_music", builtin_audio_stop_music);
+@@ -25438,6 +25564,7 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "buffer_compress", builtin_buffer_compress);
+     VM_registerBuiltin(ctx, "buffer_decompress", builtin_buffer_decompress);
+     VM_registerBuiltin(ctx, "buffer_read", builtin_buffer_read);
++    VM_registerBuiltin(ctx, "buffer_peek", builtin_buffer_peek);
+     VM_registerBuiltin(ctx, "buffer_seek", builtin_buffer_seek);
+     VM_registerBuiltin(ctx, "buffer_tell", builtin_buffer_tell);
+     VM_registerBuiltin(ctx, "buffer_get_size", builtin_buffer_get_size);
+@@ -26039,6 +26166,7 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+     VM_registerBuiltin(ctx, "date_get_minute", builtin_date_get_minute);
+     VM_registerBuiltin(ctx, "date_get_second", builtin_date_get_second);
+     VM_registerBuiltin(ctx, "date_second_span", builtin_date_second_span);
++    VM_registerBuiltin(ctx, "date_minute_span", builtin_date_minute_span);
+     VM_registerBuiltin(ctx, "date_set_timezone", builtin_date_set_timezone);
+     VM_registerBuiltin(ctx, "date_get_timezone", builtin_date_get_timezone);
+     VM_registerBuiltin(ctx, "date_date_string", builtin_date_date_string);
+-- 
+2.50.1 (Apple Git-155)
+

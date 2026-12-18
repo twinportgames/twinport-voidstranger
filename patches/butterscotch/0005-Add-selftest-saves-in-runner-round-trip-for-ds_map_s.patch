@@ -1,0 +1,248 @@
+From 3b32b787c5323045b75b1188ac9dbecf3de6fec7 Mon Sep 17 00:00:00 2001
+From: twinport-spike <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 05:01:43 +0100
+Subject: [PATCH 5/5] Add --selftest-saves: in-runner round trip for
+ ds_map_secure_*, ds_grid and buffer_peek
+
+---
+ src/cli/args.c       |   5 ++
+ src/loop.c           |   6 ++
+ src/platformdefs.h   |   1 +
+ src/selftest_saves.c | 141 +++++++++++++++++++++++++++++++++++++++++++
+ src/selftest_saves.h |  10 +++
+ 5 files changed, 163 insertions(+)
+ create mode 100644 src/selftest_saves.c
+ create mode 100644 src/selftest_saves.h
+
+diff --git a/src/cli/args.c b/src/cli/args.c
+index 92eab79..e722658 100644
+--- a/src/cli/args.c
++++ b/src/cli/args.c
+@@ -45,6 +45,7 @@ static void printUsage(const char *argv0) {
+         "    --print-shaders                        - Print all shaders in the game and exit\n"
+         "    --print-declared-functions             - Print all declared functions in the game and exit\n"
+         "    --print-unknown-functions              - Print all unknown functions used by the game and exit\n"
++        "    --selftest-saves                       - Run the save-function self-test (ds_map_secure_*, ds_grid, buffer_peek...) and exit\n"
+ #ifdef ENABLE_VM_TRACING
+         "    --trace-variable-reads                 - Trace variable reads\n"
+         "    --trace-variable-writes                - Trace variable writes\n"
+@@ -120,6 +121,7 @@ void parseCommandLineArgs(CommandLineArgs* args, int argc, char* argv[]) {
+         {"print-shaders", no_argument,               nullptr, 998},
+         {"print-declared-functions", no_argument,  nullptr, 'p'},
+         {"print-unknown-functions", no_argument, nullptr, 'u'},
++        {"selftest-saves", no_argument, nullptr, 997},
+ #ifdef ENABLE_VM_TRACING
+         {"trace-variable-reads", required_argument,  nullptr, 'R'},
+         {"trace-variable-writes", required_argument, nullptr, 'W'},
+@@ -258,6 +260,9 @@ void parseCommandLineArgs(CommandLineArgs* args, int argc, char* argv[]) {
+             case 'u':
+                 args->printUnknownFunctions = true;
+                 break;
++            case 997:
++                args->selfTestSaves = true;
++                break;
+             case 'L':
+                 args->lazyTextures = true;
+                 break;
+diff --git a/src/loop.c b/src/loop.c
+index 08a21f0..698dbce 100644
+--- a/src/loop.c
++++ b/src/loop.c
+@@ -33,6 +33,7 @@
+ #include "runner.h"
+ #include "input_recording.h"
+ #include "debug_overlay.h"
++#include "selftest_saves.h"
+ #include "default_font/default_font.h"
+ #if (defined(ENABLE_LEGACY_GL) || defined(ENABLE_MODERN_GL) || ((defined(USE_GLFW3) || defined(USE_GLFW2)) && defined(ENABLE_SW_RENDERER))) && \
+     !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !defined(PLATFORM_PS3) && !defined(PLATFORM_VITA) && !defined(__SWITCH__)
+@@ -1047,6 +1048,11 @@ int loop(CommandLineArgs args, const char *argv0) {
+         hmputs(previousSignalActions, p2);
+ #endif
+ 
++        if (args.selfTestSaves) {
++            int selfTestResult = SelfTestSaves_run(runner);
++            return selfTestResult;
++        }
++
+         // Initialize the first room and fire Game Start / Room Start events
+         Runner_initFirstRoom(runner);
+ 
+diff --git a/src/platformdefs.h b/src/platformdefs.h
+index 221170b..f16cf9b 100644
+--- a/src/platformdefs.h
++++ b/src/platformdefs.h
+@@ -105,6 +105,7 @@ typedef struct {
+     bool printShaders;
+     bool printDeclaredFunctions;
+     bool printUnknownFunctions;
++    bool selfTestSaves;
+     int exitAtFrame;
+ #ifdef ENABLE_VM_TRACING
+     int traceBytecodeAfterFrame;
+diff --git a/src/selftest_saves.c b/src/selftest_saves.c
+new file mode 100644
+index 0000000..f937136
+--- /dev/null
++++ b/src/selftest_saves.c
+@@ -0,0 +1,141 @@
++#include "selftest_saves.h"
++
++#include <stdio.h>
++#include <string.h>
++
++#include "common.h"
++#include "file_system.h"
++#include "log.h"
++#include "rvalue.h"
++#include "vm.h"
++
++static int failures = 0;
++static int checks = 0;
++
++#define CHECK(cond) do { checks++; if (!(cond)) { failures++; logError("SELFTEST FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
++
++static RValue call(Runner* runner, const char* name, RValue* args, int32_t n) {
++    BuiltinFunc f = VM_findBuiltin(runner->vmContext, name);
++    if (f == nullptr) {
++        logError("SELFTEST: builtin '%s' is not registered\n", name);
++        failures++;
++        return RValue_makeUndefined();
++    }
++    return f(runner->vmContext, args, n);
++}
++
++#define R(x) RValue_makeReal((GMLReal) (x))
++#define S(x) RValue_makeString(x)
++
++int SelfTestSaves_run(Runner* runner) {
++    const char* file = "selftest_secure.sav";
++    FileSystem* fs = runner->fileSystem;
++
++    // ---- ds_map_secure_save / ds_map_secure_load round trip ----
++    RValue m = call(runner, "ds_map_create", nullptr, 0);
++    {
++        RValue a1[3] = { m, S("Current Room"), S("rm_test_042") }; call(runner, "ds_map_add", a1, 3);
++        RValue a2[3] = { m, S("deaths"), R(1337) };                  call(runner, "ds_map_add", a2, 3);
++        RValue a3[3] = { m, S("ratio"), R(3.14159) };                call(runner, "ds_map_add", a3, 3);
++        RValue a4[3] = { m, S("flag"), RValue_makeBool(true) };      call(runner, "ds_map_add", a4, 3);
++        RValue a5[3] = { m, S("empty"), S("") };                     call(runner, "ds_map_add", a5, 3);
++        RValue a6[3] = { m, S("unicode"), S("v\xc3\xb6id \xe2\x98\x85") }; call(runner, "ds_map_add", a6, 3);
++    }
++    RValue saveArgs[2] = { m, S(file) };
++    call(runner, "ds_map_secure_save", saveArgs, 2);
++    CHECK(fs->vtable->fileExists(fs, file));
++
++    char* onDisk = fs->vtable->readFileText(fs, file);
++    CHECK(onDisk != nullptr);
++    if (onDisk != nullptr) logInfo("SELFTEST: file '%s' (%zu bytes): %.64s...\n", file, strlen(onDisk), onDisk);
++
++    RValue loadArgs[1] = { S(file) };
++    RValue m2 = call(runner, "ds_map_secure_load", loadArgs, 1);
++    CHECK(RValue_toReal(m2) >= 0.0);
++    CHECK(RValue_toReal(m2) != RValue_toReal(m)); // a NEW map
++    {
++        RValue sz[1] = { m2 };
++        CHECK(RValue_toReal(call(runner, "ds_map_size", sz, 1)) == 6.0);
++        RValue g1[2] = { m2, S("Current Room") };
++        RValue v1 = call(runner, "ds_map_find_value", g1, 2);
++        CHECK(v1.type == RVALUE_STRING && strcmp(v1.string, "rm_test_042") == 0);
++        RValue g2[2] = { m2, S("deaths") };
++        CHECK(RValue_toReal(call(runner, "ds_map_find_value", g2, 2)) == 1337.0);
++        RValue g3[2] = { m2, S("ratio") };
++        CHECK(RValue_toReal(call(runner, "ds_map_find_value", g3, 2)) == 3.14159);
++        RValue g4[2] = { m2, S("flag") };
++        CHECK(RValue_toReal(call(runner, "ds_map_find_value", g4, 2)) == 1.0);
++        RValue g5[2] = { m2, S("empty") };
++        RValue v5 = call(runner, "ds_map_find_value", g5, 2);
++        CHECK(v5.type == RVALUE_STRING && strcmp(v5.string, "") == 0);
++        RValue g6[2] = { m2, S("unicode") };
++        RValue v6 = call(runner, "ds_map_find_value", g6, 2);
++        CHECK(v6.type == RVALUE_STRING && strcmp(v6.string, "v\xc3\xb6id \xe2\x98\x85") == 0);
++    }
++
++    // ---- failure modes return -1 ----
++    RValue missing[1] = { S("selftest_does_not_exist.sav") };
++    CHECK(RValue_toReal(call(runner, "ds_map_secure_load", missing, 1)) == -1.0);
++    if (onDisk != nullptr) {
++        size_t n = strlen(onDisk);
++        char* bad = safeStrdup(onDisk);
++        bad[n / 2] = (bad[n / 2] == 'A') ? 'B' : 'A';
++        fs->vtable->writeFileText(fs, "selftest_tampered.sav", bad);
++        free(bad);
++        RValue t[1] = { S("selftest_tampered.sav") };
++        CHECK(RValue_toReal(call(runner, "ds_map_secure_load", t, 1)) == -1.0);
++        fs->vtable->deleteFile(fs, "selftest_tampered.sav");
++    }
++    fs->vtable->writeFileText(fs, "selftest_garbage.sav", "{\"not\":\"a secure save\"}");
++    RValue gb[1] = { S("selftest_garbage.sav") };
++    CHECK(RValue_toReal(call(runner, "ds_map_secure_load", gb, 1)) == -1.0);
++    fs->vtable->deleteFile(fs, "selftest_garbage.sav");
++    free(onDisk);
++
++    // ---- ds_grid helpers ----
++    RValue gc[2] = { R(4), R(3) };
++    RValue grid = call(runner, "ds_grid_create", gc, 2);
++    RValue sr[6] = { grid, R(1), R(0), R(2), R(1), R(7) };
++    call(runner, "ds_grid_set_region", sr, 6);
++    RValue gg[3] = { grid, R(2), R(1) };
++    CHECK(RValue_toReal(call(runner, "ds_grid_get", gg, 3)) == 7.0);
++    RValue gg2[3] = { grid, R(3), R(1) };
++    RValue untouched = call(runner, "ds_grid_get", gg2, 3);
++    CHECK(untouched.type == RVALUE_UNDEFINED || RValue_toReal(untouched) == 0.0);
++    RValue sp[4] = { grid, R(3), R(2), R(11) };
++    call(runner, "ds_grid_set_post", sp, 4);
++    RValue gm[5] = { grid, R(0), R(0), R(3), R(2) };
++    CHECK(RValue_toReal(call(runner, "ds_grid_get_max", gm, 5)) == 11.0);
++    RValue gm2[5] = { grid, R(0), R(0), R(2), R(1) };
++    CHECK(RValue_toReal(call(runner, "ds_grid_get_max", gm2, 5)) == 7.0);
++
++    // ---- buffer_peek must not move the cursor ----
++    RValue bc[3] = { R(16), R(0), R(1) }; // size 16, buffer_fixed (0), alignment 1
++    RValue buf = call(runner, "buffer_create", bc, 3);
++    RValue bw1[3] = { buf, R(1), R(200) }; // buffer_u8 = 1
++    call(runner, "buffer_write", bw1, 3);
++    RValue bw2[3] = { buf, R(1), R(201) };
++    call(runner, "buffer_write", bw2, 3);
++    RValue bt[1] = { buf };
++    RValue before = call(runner, "buffer_tell", bt, 1);
++    RValue bp[3] = { buf, R(1), R(1) }; // offset 1, buffer_u8
++    CHECK(RValue_toReal(call(runner, "buffer_peek", bp, 3)) == 201.0);
++    RValue after = call(runner, "buffer_tell", bt, 1);
++    CHECK(RValue_toReal(before) == RValue_toReal(after));
++
++    // ---- date_minute_span: 90 minutes apart (datetimes are fractional days) ----
++    RValue ds[2] = { R(45000.0), R(45000.0 + 90.0 / 1440.0) };
++    GMLReal span = RValue_toReal(call(runner, "date_minute_span", ds, 2));
++    CHECK(span > 89.999 && span < 90.001);
++    RValue ds2[2] = { ds[1], ds[0] };
++    span = RValue_toReal(call(runner, "date_minute_span", ds2, 2));
++    CHECK(span > 89.999 && span < 90.001);
++
++    // Stubbed functions (steam_*, prefetch, ...) are not called here: logStubbedFunction needs a live VM call frame.
++    // Their registration is checked by --print-unknown-functions instead.
++
++    logInfo("SELFTEST: save file '%s' left in the save folder\n", file);
++    logInfo("SELFTEST: %d checks, %d failed\n", checks, failures);
++    logInfo(failures == 0 ? "SELFTEST PASS\n" : "SELFTEST FAILED\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/src/selftest_saves.h b/src/selftest_saves.h
+new file mode 100644
+index 0000000..2b6e36e
+--- /dev/null
++++ b/src/selftest_saves.h
+@@ -0,0 +1,10 @@
++#ifndef _BS_SELFTEST_SAVES_H_
++#define _BS_SELFTEST_SAVES_H_
++
++#include "runner.h"
++
++// Runs the save-function self-test (--selftest-saves) against the live runner and its file system.
++// Returns 0 when every check passes.
++int SelfTestSaves_run(Runner* runner);
++
++#endif /* _BS_SELFTEST_SAVES_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

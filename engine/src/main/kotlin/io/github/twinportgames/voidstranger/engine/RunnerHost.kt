@@ -1,0 +1,156 @@
+package io.github.twinportgames.voidstranger.engine
+
+import android.util.Log
+import android.view.Surface
+import net.perfectdreams.butterscotch.android.ButterscotchNative
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+/** One numeric ds_grid cell the host wants to read from the running game each few frames. */
+data class GridProbe(val objectName: String, val variableName: String, val x: Int, val y: Int)
+
+/** What the render thread publishes for the UI. [probeValues] lines up with the probes (NaN when unavailable). */
+data class RunnerSnapshot(val fps: Int = 0, val roomIndex: Int = -1, val probeValues: DoubleArray = DoubleArray(0))
+
+/**
+ * Owns the EGL context and the single render thread, runs the Butterscotch loop and applies the queued gamepad events.
+ * Everything that touches libbutterscotch happens on that thread (the native runner is not thread-safe).
+ *
+ * Lifecycle: [startRenderLoop] on surfaceCreated, [stopRenderLoop] on surfaceDestroyed (runner and GL context survive),
+ * [shutdown] when the activity is destroyed (tears the runner down so a later start works).
+ */
+class RunnerHost(
+    private val dataWinPath: String,
+    private val savesPath: String,
+    private val logPath: String,
+    private val probes: List<GridProbe> = emptyList(),
+    private val listener: Listener,
+) : GamepadSink {
+    interface Listener {
+        /** The game asked to exit (game_end). Called on the render thread. */
+        fun onGameExited()
+        /** The runner could not start. Called on the render thread. */
+        fun onStartFailed()
+    }
+
+    private val exec: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "ButterscotchGL") }
+    private val egl = EglHost()
+    private val queue = ConcurrentLinkedQueue<Runnable>()
+    @Volatile private var looping = false
+    @Volatile var paused = false
+    @Volatile var snapshot = RunnerSnapshot()
+        private set
+    private var loop: Future<*>? = null
+    private var runnerStarted = false
+
+    // ---- thread-safe input; applied between beginFrame and stepAndDraw ----
+    override fun gamepadConnected(slot: Int, name: String?) { queue.add(Runnable { ButterscotchNative.gamepadConnected(slot, name) }) }
+    override fun gamepadDisconnected(slot: Int) { queue.add(Runnable { ButterscotchNative.gamepadDisconnected(slot) }) }
+    override fun gamepadButton(slot: Int, button: Int, isDown: Boolean) { queue.add(Runnable { ButterscotchNative.gamepadButton(slot, button, isDown) }) }
+    override fun gamepadAxis(slot: Int, axis: Int, value: Float) { queue.add(Runnable { ButterscotchNative.gamepadAxis(slot, axis, value) }) }
+
+    fun onSurfaceResized(width: Int, height: Int) { exec.submit { egl.updateSize(width, height) } }
+
+    fun startRenderLoop(surface: Surface) {
+        check(loop == null) { "render loop already running" }
+        looping = true
+        loop = exec.submit { runLoop(surface) }
+    }
+
+    /** Blocks until the loop has left the surface (the surface must not be used after surfaceDestroyed returns). */
+    fun stopRenderLoop() {
+        looping = false
+        loop?.get()
+        loop = null
+    }
+
+    fun shutdown() {
+        stopRenderLoop()
+        exec.submit {
+            if (runnerStarted) {
+                ButterscotchNative.stopRunner()
+                runnerStarted = false
+            }
+            egl.teardown()
+            ButterscotchNative.setActiveLogFile(null)
+        }.get()
+        exec.shutdown()
+    }
+
+    private fun runLoop(surface: Surface) {
+        try {
+            if (!egl.bindWindow(surface)) { Log.e(TAG, "EGL bind failed"); return }
+            if (!runnerStarted) {
+                ButterscotchNative.setActiveLogFile(logPath)
+                // osType 0 = Windows: the value the stock app reports, and what V3/V4 ran with.
+                if (!ButterscotchNative.startRunner(dataWinPath, savesPath, 0, 0)) {
+                    Log.e(TAG, "startRunner failed for $dataWinPath")
+                    listener.onStartFailed()
+                    return
+                }
+                runnerStarted = true
+            }
+            var last = System.nanoTime()
+            var audioOn = false
+            var frames = 0
+            var fpsFrames = 0
+            var fpsSince = last
+            var fps = 0
+            while (looping && egl.hasSurface) {
+                if (paused) {
+                    ButterscotchNative.suspendAudio(); audioOn = false
+                    drainInput() // keep connect/disconnect order while the game is parked
+                    while (paused && looping) Thread.sleep(30)
+                    last = System.nanoTime() // no giant delta_time spike after resuming
+                    if (!looping) break
+                }
+                if (!audioOn) { ButterscotchNative.resumeAudio(); audioOn = true }
+                val start = System.nanoTime()
+                val dt = ((start - last) / 1_000_000_000.0).toFloat()
+                last = start
+                ButterscotchNative.beginFrame()
+                drainInput()
+                val status = ButterscotchNative.stepAndDraw(egl.width, egl.height, dt)
+                when (status) {
+                    ButterscotchNative.CONTINUE, ButterscotchNative.CONTINUE_NO_SWAP -> {
+                        if (status == ButterscotchNative.CONTINUE) { egl.swapBuffers(); fpsFrames++ }
+                        frames++
+                        if (frames % 10 == 0) {
+                            val now = System.nanoTime()
+                            if (now - fpsSince >= 500_000_000L) {
+                                fps = (fpsFrames * 1_000_000_000L / (now - fpsSince)).toInt()
+                                fpsFrames = 0; fpsSince = now
+                            }
+                            snapshot = RunnerSnapshot(
+                                fps, ButterscotchNative.getCurrentRoomIndex(),
+                                DoubleArray(probes.size) { i -> probes[i].let { ButterscotchNative.peekObjectGridCell(it.objectName, it.variableName, it.x, it.y) } },
+                            )
+                        }
+                        val hz = ButterscotchNative.getTargetFrameHz().toLong()
+                        if (hz > 0) pace(start + 1_000_000_000L / hz)
+                    }
+                    else -> { listener.onGameExited(); break }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "render loop crashed", t)
+        } finally {
+            egl.unbindWindow()
+            if (runnerStarted) ButterscotchNative.suspendAudio()
+        }
+    }
+
+    private fun drainInput() {
+        while (true) (queue.poll() ?: break).run()
+    }
+
+    private fun pace(deadline: Long) {
+        val remaining = deadline - System.nanoTime()
+        if (remaining > 2_000_000L) Thread.sleep((remaining - 1_000_000L) / 1_000_000L)
+        while (System.nanoTime() < deadline) { /* spin the last millisecond */ }
+    }
+
+    private companion object { const val TAG = "RunnerHost" }
+}

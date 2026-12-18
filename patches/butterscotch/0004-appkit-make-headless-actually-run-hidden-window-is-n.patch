@@ -1,0 +1,57 @@
+From 2e602c5b7e95ee3d4b4791f5b6d66faa806e9b82 Mon Sep 17 00:00:00 2001
+From: twinport-spike <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 05:01:42 +0100
+Subject: [PATCH 4/5] appkit: make --headless actually run (hidden window is
+ not a closed window)
+
+---
+ src/backends/appkit.m | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/src/backends/appkit.m b/src/backends/appkit.m
+index 9623eb1..46abef8 100644
+--- a/src/backends/appkit.m
++++ b/src/backends/appkit.m
+@@ -14,6 +14,7 @@
+ 
+ static Runner *g_runner;
+ static NSWindow *window = nil;
++static bool g_headless = false; // --headless: the window is never ordered front, so "not visible" must not mean "closed"
+ static NSOpenGLContext *glContext = nil;
+ static NSOpenGLView *glView = nil;
+ 
+@@ -619,9 +620,11 @@ - (void)setupMenu {
+ @end
+ 
+ bool platformInit(int32_t reqW, int32_t reqH, const char *title, bool headless, bool fullscreen) {
++    g_headless = headless;
++
+     // Create application
+     [NSApplication sharedApplication];
+-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
++    [NSApp setActivationPolicy:headless ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
+ 
+     AppDelegate *delegate = [[AppDelegate alloc] init];
+     [NSApp setDelegate:delegate];
+@@ -696,7 +699,8 @@ bool platformInit(int32_t reqW, int32_t reqH, const char *title, bool headless,
+         [window makeKeyAndOrderFront:nil];
+     }
+ 
+-    [NSApp activateIgnoringOtherApps:YES];
++    if (!headless)
++        [NSApp activateIgnoringOtherApps:YES];
+ 
+     return true;
+ }
+@@ -794,7 +798,7 @@ void platformSwapBuffers(void)
+ 
+ bool platformHandleEvents(void)
+ {
+-    if (![window isVisible])
++    if (!g_headless && ![window isVisible])
+         return true;
+ 
+     @autoreleasepool {
+-- 
+2.50.1 (Apple Git-155)
+

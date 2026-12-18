@@ -1,0 +1,45 @@
+Twinport Void Stranger
+======================
+
+Copyright (C) the twinport-voidstranger contributors. Licensed under the GNU Affero General Public License, version 3
+(see LICENSE). The complete corresponding source of every build is this repository plus the patch series below.
+
+This app contains no Void Stranger data. The game files come from the user's own Steam install, imported on the device.
+Void Stranger is a game by System Erasure; this project is not affiliated with or endorsed by them.
+
+Butterscotch
+------------
+The runner in libbutterscotch.so is Butterscotch, a GameMaker runner, licensed under the GNU Affero General Public License,
+version 3.
+
+  Upstream:  https://github.com/ButterscotchRunner/Butterscotch
+  Commit:    9aa62ca ("[ci skip] Point to Cinnamon's website on the README")
+  Checkout:  scripts/fetch-butterscotch.sh clones upstream at that commit into third_party/butterscotch (not committed)
+             and applies the patch series in patches/butterscotch/ with `git am`.
+
+Our patches to Butterscotch (patches/butterscotch/, applied in this order; all AGPL-3.0 like the code they change):
+
+  0001  Add secure save file wrapper (base64 + MD5 integrity) with native test
+  0002  Implement ds_map_secure_save and ds_map_secure_load
+  0003  Add buffer_peek, ds_grid_set_region/get_max/set_post, date_minute_span, audio_group_stop_all,
+        Steam and prefetch stubs, texture_prefetch, sprite_prefetch, display_reset
+  0004  appkit: make --headless actually run (hidden window is not a closed window)
+  0005  Add --selftest-saves: in-runner round trip for ds_map_secure_*, ds_grid and buffer_peek
+  0006  Add host queries: current room index and ds_grid cell peek (Twinport companion screen)
+
+Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 is new here.
+
+Files in this repository derived from the Butterscotch Android frontend (src/android/frontend, AGPL-3.0):
+  engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/EglHost.kt      (from ButterscotchEGL.kt)
+  engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/GamepadRouter.kt (from GamepadRouter.kt)
+  engine/src/main/kotlin/net/perfectdreams/butterscotch/android/ButterscotchNative.kt (the JNI class: its package and name
+      are fixed by the native library; only the entry points this app uses are declared)
+None of the stock frontend's ads, billing, analytics, updater or network API code is included.
+
+Butterscotch vendors third-party libraries (miniaudio, stb, miniz, md5, sha1, base64, box2d, glad, mojoal, wuffs and others)
+under their own licences; see third_party/butterscotch/vendor/ and the licence files shipped with them.
+
+Twinport shared code
+--------------------
+core/ is a copy of the shared pieces of twinport-sisyphus's core module (touch-controls setting, notepad, companion screen
+host). See CORE-COPY.md.

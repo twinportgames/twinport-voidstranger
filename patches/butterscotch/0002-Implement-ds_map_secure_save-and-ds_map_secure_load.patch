@@ -1,0 +1,165 @@
+From a0a543106fc4d77ac598ba66a7d953a6626c3855 Mon Sep 17 00:00:00 2001
+From: twinport-spike <noreply@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 04:54:47 +0100
+Subject: [PATCH 2/5] Implement ds_map_secure_save and ds_map_secure_load
+
+---
+ src/vm_builtins.c | 95 +++++++++++++++++++++++++++++++++++++++--------
+ 1 file changed, 80 insertions(+), 15 deletions(-)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 704942f..502c30f 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -38,6 +38,7 @@
+ #include "md5.h"
+ #include "sha1.h"
+ #include "base64.h"
++#include "secure_save.h"
+ #include "gettime.h"
+ #include "miniz.h"
+ 
+@@ -6164,11 +6165,8 @@ static uint8_t* dsHexDecode(const char* hex, int32_t* outLen) {
+     return bytes;
+ }
+ 
+-static RValue dsMapReadNative(VMContext* ctx, DsMapEntry** mapPtr, const char* hex) {
+-    int32_t byteLen = 0;
+-    uint8_t* bytes = dsHexDecode(hex, &byteLen);
+-    if (bytes == nullptr) return RValue_makeBool(false);
+-
++// Reads the binary ds_map_write payload `bytes` into the map. Does NOT take ownership of `bytes`.
++static RValue dsMapReadBytes(VMContext* ctx, DsMapEntry** mapPtr, uint8_t* bytes, int32_t byteLen) {
+     DsReadStream s = {0};
+     s.data = bytes;
+     s.size = byteLen;
+@@ -6179,10 +6177,10 @@ static RValue dsMapReadNative(VMContext* ctx, DsMapEntry** mapPtr, const char* h
+     int32_t version;
+     if (magic == 402) version = 3;
+     else if (magic == 403) version = 0;
+-    else { free(bytes); return RValue_makeBool(false); }
++    else { return RValue_makeBool(false); }
+ 
+     int32_t count = dsStreamReadS32(&s);
+-    if (s.error || 0 > count) { free(bytes); return RValue_makeBool(false); }
++    if (s.error || 0 > count) { return RValue_makeBool(false); }
+ 
+     {
+     ptrdiff_t len = shlen(*mapPtr);
+@@ -6210,10 +6208,18 @@ static RValue dsMapReadNative(VMContext* ctx, DsMapEntry** mapPtr, const char* h
+     }
+ 
+     bool result = !s.error;
+-    free(bytes);
+     return RValue_makeBool(result);
+ }
+ 
++static RValue dsMapReadNative(VMContext* ctx, DsMapEntry** mapPtr, const char* hex) {
++    int32_t byteLen = 0;
++    uint8_t* bytes = dsHexDecode(hex, &byteLen);
++    if (bytes == nullptr) return RValue_makeBool(false);
++    RValue result = dsMapReadBytes(ctx, mapPtr, bytes, byteLen);
++    free(bytes);
++    return result;
++}
++
+ static RValue dsMapReadJson(VMContext* ctx, DsMapEntry** mapPtr, const char* json) {
+     JsonValue* parsed = JsonReader_parse(json);
+     if (parsed == nullptr) return RValue_makeBool(false);
+@@ -6346,12 +6352,8 @@ static RValue builtin_ds_grid_read(VMContext* ctx, RValue* args, int32_t argCoun
+     return dsGridReadNative(ctx, grid, args[1].string);
+ }
+ 
+-static RValue builtin_ds_map_write(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
+-    Runner* runner = ctx->runner;
+-    int32_t id = RValue_toInt32(args[0]);
+-    DsMapEntry** mapPtr = dsMapGet(runner, id);
+-    if (mapPtr == nullptr) return RValue_makeOwnedString(safeStrdup(""));
+-
++// Serialises the map to the binary ds_map_write payload (stb_ds array, caller arrfree()s it).
++static uint8_t* dsMapWriteBytes(DsMapEntry** mapPtr) {
+     uint8_t* buf = nullptr;
+     ptrdiff_t count = shlen(*mapPtr);
+     dsStreamAppendU32(&buf, 403);
+@@ -6361,7 +6363,68 @@ static RValue builtin_ds_map_write(VMContext* ctx, RValue* args, MAYBE_UNUSED in
+         dsStreamWriteValue(&buf, key);
+         dsStreamWriteValue(&buf, (*mapPtr)[i].value);
+     }
+-    return dsStreamFinishToHexString(buf);
++    return buf;
++}
++
++static RValue builtin_ds_map_write(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
++    Runner* runner = ctx->runner;
++    int32_t id = RValue_toInt32(args[0]);
++    DsMapEntry** mapPtr = dsMapGet(runner, id);
++    if (mapPtr == nullptr) return RValue_makeOwnedString(safeStrdup(""));
++    return dsStreamFinishToHexString(dsMapWriteBytes(mapPtr));
++}
++
++// ds_map_secure_save(map, filename): writes the map through the SecureSave wrapper (see secure_save.h).
++static RValue builtin_ds_map_secure_save(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_map_secure_save", 2, RValue_makeUndefined());
++    Runner* runner = ctx->runner;
++    DsMapEntry** mapPtr = dsMapGet(runner, RValue_toInt32(args[0]));
++    if (mapPtr == nullptr) return RValue_makeUndefined();
++
++    uint8_t* body = dsMapWriteBytes(mapPtr);
++    char* text = SecureSave_encode(body, (size_t) arrlen(body));
++    arrfree(body);
++    if (text == nullptr) return RValue_makeUndefined();
++
++    char* filename = RValue_toString(args[1], ctx->runner->dataWin);
++    FileSystem* fs = runner->fileSystem;
++    bool ok = fs->vtable->writeFileText(fs, filename, text);
++    if (!ok) logWarn("ds_map_secure_save: could not write '%s'\n", filename);
++    free(filename);
++    free(text);
++    return RValue_makeUndefined();
++}
++
++// ds_map_secure_load(filename): returns a NEW map id, or -1 if the file is missing or fails the integrity check.
++static RValue builtin_ds_map_secure_load(VMContext* ctx, RValue* args, int32_t argCount) {
++    REQUIRE_ARGC_AT_LEAST("ds_map_secure_load", 1, RValue_makeReal(-1.0));
++    Runner* runner = ctx->runner;
++    FileSystem* fs = runner->fileSystem;
++    char* filename = RValue_toString(args[0], ctx->runner->dataWin);
++    char* text = fs->vtable->readFileText(fs, filename);
++    if (text == nullptr) { free(filename); return RValue_makeReal(-1.0); }
++
++    uint8_t* body = nullptr;
++    size_t bodyLen = 0;
++    bool ok = SecureSave_decode(text, strlen(text), &body, &bodyLen);
++    free(text);
++    if (!ok) {
++        logWarn("ds_map_secure_load: '%s' is not a valid secure save\n", filename);
++        free(filename);
++        return RValue_makeReal(-1.0);
++    }
++    free(filename);
++
++    int32_t id = dsMapCreate(runner);
++    RValue result = dsMapReadBytes(ctx, dsMapGet(runner, id), body, (int32_t) bodyLen);
++    free(body);
++    if (!RValue_toBool(result)) {
++        RValue destroyArgs[1] = { RValue_makeReal((GMLReal) id) };
++        RValue r = builtin_ds_map_destroy(ctx, destroyArgs, 1);
++        RValue_free(&r);
++        return RValue_makeReal(-1.0);
++    }
++    return RValue_makeReal((GMLReal) id);
+ }
+ 
+ static RValue builtin_ds_grid_write(VMContext* ctx, RValue* args, MAYBE_UNUSED int32_t argCount) {
+@@ -24999,6 +25062,8 @@ void VMBuiltins_registerAll(VMContext* ctx) {
+ 
+     // ds_map
+     VM_registerBuiltin(ctx, "ds_map_create", builtin_ds_map_create);
++    VM_registerBuiltin(ctx, "ds_map_secure_save", builtin_ds_map_secure_save);
++    VM_registerBuiltin(ctx, "ds_map_secure_load", builtin_ds_map_secure_load);
+     VM_registerBuiltin(ctx, "ds_map_delete", builtin_ds_map_delete);
+     VM_registerBuiltin(ctx, "ds_map_add", builtin_ds_map_add);
+     VM_registerBuiltin(ctx, "ds_map_add_map", builtin_ds_map_add_map);
+-- 
+2.50.1 (Apple Git-155)
+

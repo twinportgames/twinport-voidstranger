@@ -1,0 +1,31 @@
+# Build output
+build/
+.gradle/
+.cxx/
+*.apk
+*.aab
+*.so
+captures/
+.kotlin/
+
+# Local config (SDK path, Butterscotch checkout)
+local.properties
+
+# Signing
+*.keystore
+*.jks
+keystore.properties
+
+# Upstream engine checkout, created by scripts/fetch-butterscotch.sh
+third_party/
+
+# Game data: never in this repo (the user imports their own install)
+*.win
+*.dat
+*.ogg
+*.csv
+options.ini
+game-files/
+work/
+*.sav
+*.vs
