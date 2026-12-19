@@ -32,6 +32,11 @@ android {
                 )
                 cppFlags += "-std=c++17"
                 cFlags += "-std=gnu99"
+                // Keep this machine's absolute paths out of __FILE__ strings and debug info in the shipped library.
+                for (flag in listOf("-ffile-prefix-map", "-fdebug-prefix-map")) {
+                    cFlags += "$flag=${rootProject.projectDir.canonicalPath.replace(" ", "\\ ")}=."
+                    cppFlags += "$flag=${rootProject.projectDir.canonicalPath.replace(" ", "\\ ")}=."
+                }
             }
         }
     }

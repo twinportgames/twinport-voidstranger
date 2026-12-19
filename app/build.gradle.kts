@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing (ADR 0006): one Twinport key for every app. Each value comes from ~/.gradle/gradle.properties or from an
+// environment variable of the same name; nothing about the key lives in this repo. scripts: recomp-building/scripts/make-release-key.sh.
+fun twinportSigningValue(name: String): String? =
+    (providers.gradleProperty(name).orNull ?: providers.environmentVariable(name).orNull)?.takeIf { it.isNotBlank() }
+val twinportKeystore = twinportSigningValue("TWINPORT_KEYSTORE")
+val twinportKeyAlias = twinportSigningValue("TWINPORT_KEY_ALIAS")
+val twinportStorePassword = twinportSigningValue("TWINPORT_STORE_PASSWORD")
+val twinportKeyPassword = twinportSigningValue("TWINPORT_KEY_PASSWORD")
+val twinportCanSign = listOf(twinportKeystore, twinportKeyAlias, twinportStorePassword, twinportKeyPassword).all { it != null } &&
+    file(twinportKeystore!!).isFile
+
 android {
     namespace = "io.github.twinportgames.voidstranger"
     compileSdk = 36
@@ -14,6 +25,24 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
+    }
+    signingConfigs {
+        if (twinportCanSign) {
+            create("release") {
+                storeFile = file(twinportKeystore!!)
+                keyAlias = twinportKeyAlias
+                storePassword = twinportStorePassword
+                keyPassword = twinportKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false // R8 would strip or rename the JNI class and its natives; see docs/DEVELOPMENT.md
+            // Without the signing properties the release APK is left unsigned (the build still succeeds).
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -31,4 +60,16 @@ dependencies {
     implementation("androidx.drawerlayout:drawerlayout:1.1.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20231013")
+}
+
+if (!twinportCanSign) {
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.path.startsWith(":app:") && (it.name == "assembleRelease" || it.name == "packageRelease") }) {
+            logger.warn(
+                "\nTwinport: release signing is not configured, so the release APK will be UNSIGNED and cannot be installed.\n" +
+                    "  Set TWINPORT_KEYSTORE, TWINPORT_KEY_ALIAS, TWINPORT_STORE_PASSWORD and TWINPORT_KEY_PASSWORD in ~/.gradle/gradle.properties\n" +
+                    "  (or as environment variables), or run recomp-building/scripts/make-release-key.sh first.\n",
+            )
+        }
+    }
 }
