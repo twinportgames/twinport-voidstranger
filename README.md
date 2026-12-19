@@ -23,7 +23,7 @@ The app contains no game data. You import the game from your own Steam install, 
 6. **Version check.** After the import the app compares the size and SHA-1 of the five files with Void Stranger 1.1.3. If they differ it shows: *"These files don't match Void Stranger 1.1.3, the version this app was tested with. It may not work correctly."* **CONTINUE** keeps the files and plays anyway (the app remembers your answer for that import, and shows a small note in the launcher). **CANCEL** removes the imported files so you can import another copy. The app never stops you from playing. **VERIFY FILES** runs the same check.
 7. Tap **PLAY**. At the title screen, hold A until the bar fills.
 
-![The launcher after a verified import](docs/screenshots/01-launcher.png)
+![The game's opening settings prompt, the first screen after PLAY](docs/screenshots/01-launcher.png)
 
 ## Controls
 
@@ -35,7 +35,7 @@ The app contains no game data. You import the game from your own Steam install, 
 
 The companion screen is a second view of the game, built for handhelds with two displays such as the Retroid Pocket Duo. It is **touch-only by design**: the controller always drives the game, and nothing on the companion screen takes the controller's focus. Following the series rules, it only ever shows what the game itself would show.
 
-![The game on the main display and the companion on the second display](docs/screenshots/03-side-by-side.png)
+![The game on the main display (left) and the companion on the second display (right), showing the floor strip](docs/screenshots/03-side-by-side.png)
 
 What it shows, in the game's own black-and-white pixel style with an original pixel font:
 
@@ -46,11 +46,7 @@ What it shows, in the game's own black-and-white pixel style with an original pi
   - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Long-press a page to delete it or move it earlier or later.
 - **FPS counter** (optional) and a touch **PAUSE** button, which presses Start.
 
-![The notebook in edit mode with a game snapshot and a drawing](docs/screenshots/04-notebook.png)
-
 **On a single screen** there is no second display, so the companion becomes a drawer: a **NOTES** tab sits at the edge of the game, and sliding it open gives you the same companion over the game. The game keeps running underneath, and the controller still plays the game.
-
-![Single-screen mode with the notes drawer open](docs/screenshots/05-single-screen.png)
 
 ## Settings and the menu
 
@@ -72,7 +68,7 @@ The launcher's **LICENSES** button shows the licence texts of the third-party co
 
 ## Screenshots and the game's art
 
-The screenshots show Void Stranger running. The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
+The two screenshots show Void Stranger running, both from the very start of the game. The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
 
 ## Credits
 

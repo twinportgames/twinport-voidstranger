@@ -97,7 +97,8 @@ class NotebookView(
     private val disarm = Runnable { deleteArmed = false; buttons.forEach { it.invalidate() } }
 
     private fun button(label: () -> String, size: Float = 22f, filled: Boolean = false, tap: () -> Unit) =
-        PixelButton(context, label, tap).also { it.filled = filled; it.textSizePx = size * d; it.applyStyle(style); buttons += it }
+        // The companion is touch-only (ADR 0015): no focus, so no D-pad focus marker (a stray ">") is drawn on the first button.
+        PixelButton(context, label, tap).also { it.isFocusable = false; it.isFocusableInTouchMode = false; it.filled = filled; it.textSizePx = size * d; it.applyStyle(style); buttons += it }
 
     private fun row(heightDp: Int, vararg v: View, weights: FloatArray? = null) = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
