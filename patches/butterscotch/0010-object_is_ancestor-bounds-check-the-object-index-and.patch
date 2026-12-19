@@ -1,0 +1,50 @@
+From ccb12036ccf1b65114d8e9f3229f7d4f436ec40f Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:20:19 +0100
+Subject: [PATCH] object_is_ancestor: bounds-check the object index and stop
+ parent walks at the table edge
+
+The loop ran while parentId >= -1 and read objects[-1] once the chain reached no parent. Resolve an instance id to its
+object (false when unknown), walk only while the index is inside the objects table, and stop after count steps so a
+corrupt parent cycle cannot hang.
+---
+ src/vm_builtins.c | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 423d783..8cec736 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -20062,15 +20062,25 @@ static RValue builtin_object_set_visible(VMContext* ctx, RValue* args, int32_t a
+ static RValue builtin_object_is_ancestor(VMContext* ctx, RValue* args, int32_t argCount) {
+     REQUIRE_ARGC_AT_LEAST("object_is_ancestor", 2, RValue_makeUndefined());
+ 
++    DataWin* dw = ctx->dataWin;
++    int32_t count = (int32_t) dw->objt.count;
+     int32_t id = RValue_toInt32(args[0]);
+     int32_t ancestorId = RValue_toInt32(args[1]);
+ 
+-    int32_t parentId = ctx->dataWin->objt.objects[id].parentId;
+-    if (parentId == -1) return RValue_makeBool(false);
++    // An instance id (not an object index) names an instance: use that instance's object.
++    if (0 > id || id >= count) {
++        Instance* inst = hmget(ctx->runner->instancesById, id);
++        if (inst == nullptr) return RValue_makeBool(false);
++        id = inst->objectIndex;
++        if (0 > id || id >= count) return RValue_makeBool(false);
++    }
+ 
+-    while (parentId >= -1) {
++    // Walk up the parent chain. Stop at -1 (no parent) or any index outside the table, and after at most `count` steps
++    // so a corrupt parent cycle cannot loop forever.
++    int32_t parentId = dw->objt.objects[id].parentId;
++    for (int32_t steps = 0; parentId >= 0 && count > parentId && count > steps; steps++) {
+         if (parentId == ancestorId) return RValue_makeBool(true);
+-        parentId = ctx->dataWin->objt.objects[parentId].parentId;
++        parentId = dw->objt.objects[parentId].parentId;
+     }
+     return RValue_makeBool(false);
+ }
+-- 
+2.50.1 (Apple Git-155)
+
