@@ -15,4 +15,4 @@ Not copied: `GenericCompanion`, the PuzzleScript companion registry, `PauseMenuM
 
 Extraction notes: the package here is `io.github.twinportgames.core`, chosen so the move needs no rename; Sisyphus still uses `io.github.twinportgames.sisyphus.core`. The notepad's page key is a plain string, which suits both per-level (Sisyphus) and per-floor (Void Stranger) use.
 
-`CompanionPresentation` changed again: it no longer forwards key or motion events (touch-only, ADR 0015) and has `setTextFocus` for typing a note. The `NotebookView` copy still contains `onKey`/focus code from Sisyphus 6e7bcf4 that the app no longer calls; drop it when the Sisyphus commit "Companion touch-only (ADR 0015)" is synced.
+`CompanionPresentation` changed again: it no longer forwards key or motion events (touch-only, ADR 0015) and has `setTextFocus` for typing a note. The `NotebookView` copy here already had its L1/R1 handling, focus model and "L1 R1" hint removed (touch-only); take the Sisyphus version when the Sisyphus commit "Companion touch-only (ADR 0015)" is synced.
