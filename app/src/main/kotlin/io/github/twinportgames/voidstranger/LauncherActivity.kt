@@ -20,6 +20,7 @@ import io.github.twinportgames.voidstranger.data.ImportException
 import io.github.twinportgames.voidstranger.data.ImportSource
 import io.github.twinportgames.voidstranger.data.Importer
 import io.github.twinportgames.voidstranger.data.InstallVerifier
+import io.github.twinportgames.voidstranger.data.PinnedBuild
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -95,6 +96,21 @@ class LauncherActivity : Activity() {
         val manifest = paths.readManifest()
         val problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: emptyList()
         var first: View? = null
+        val pin = if (manifest != null && problems.isEmpty()) PinnedBuild.check(manifest.files) else PinnedBuild.Result.Match
+        if (manifest != null && PinnedBuild.needsWarning(pin, manifest.importedAt, settings.versionWarningAcceptedFor)) {
+            // Warn, never block: CONTINUE keeps the files and remembers the answer for this import; CANCEL discards the import.
+            label("DIFFERENT VERSION", 3, true, 12)
+            label(PinnedBuild.WARNING, 2, bottom = 12)
+            label("DIFFERENT FILES: " + (pin as PinnedBuild.Result.Mismatch).files.joinToString(", ").uppercase(), 1, bottom = 8)
+            button({ "CONTINUE" }, true) { settings.versionWarningAcceptedFor = manifest.importedAt; refresh() }.also { first = it }
+            button({ "CANCEL" }) { removeData(); setStatus("IMPORT CANCELLED. THE FILES WERE REMOVED; SAVES WERE KEPT.") }
+            val gap = (14 * resources.displayMetrics.density).toInt()
+            (statusLabel.parent as? android.view.ViewGroup)?.removeView(statusLabel)
+            column.addView(statusLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
+            statusLabel.update()
+            first?.requestFocus()
+            return
+        }
         when {
             manifest == null -> {
                 label("FIRST RUN\nChoose your Void Stranger game folder, or a .zip of it, from your PC copy. Every file is checked after copying.", 1, bottom = 8)
@@ -111,6 +127,7 @@ class LauncherActivity : Activity() {
             else -> {
                 val mb = manifest.files.sumOf { it.size } / (1024 * 1024)
                 label("${manifest.files.size} FILES, $mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL STORAGE"}", 1, bottom = 4)
+                if (pin is PinnedBuild.Result.Mismatch) label("NOT VOID STRANGER ${PinnedBuild.VERSION} (YOU CHOSE TO CONTINUE)", 1, bottom = 4)
                 first = button({ "PLAY" }, true) { startActivity(Intent(this, GameActivity::class.java)) }
                 button({ "VERIFY FILES" }) { verify() }
                 button({ "EXPORT SAVES" }) { exportSaves() }
@@ -198,8 +215,19 @@ class LauncherActivity : Activity() {
         val m = paths.readManifest() ?: return
         busy = true
         thread(name = "verify") {
-            val problems = InstallVerifier.fullCheck(m) { name -> ui.post { setStatus("CHECKING ${name.uppercase()}...") } }
-            ui.post { busy = false; setStatus(if (problems.isEmpty()) "ALL ${m.files.size} FILES MATCH THEIR SIZE AND MD5." else "PROBLEMS\n" + problems.joinToString("\n").uppercase()) }
+            val check = InstallVerifier.fullCheckHashes(m) { name -> ui.post { setStatus("CHECKING ${name.uppercase()}...") } }
+            // Installs from before the version check have no SHA-1 yet: record what was measured so the check can run.
+            if (check.problems.isEmpty() && check.measured != m) paths.writeManifest(check.measured)
+            val pin = if (check.problems.isEmpty()) PinnedBuild.check(check.measured.files) else PinnedBuild.Result.Match
+            val ask = PinnedBuild.needsWarning(pin, m.importedAt, settings.versionWarningAcceptedFor)
+            ui.post {
+                busy = false
+                if (ask) { refresh() } // shows the version warning with CONTINUE and CANCEL
+                else setStatus(
+                    if (check.problems.isNotEmpty()) "PROBLEMS\n" + check.problems.joinToString("\n").uppercase()
+                    else "ALL ${m.files.size} FILES MATCH THEIR SIZE AND MD5." + if (pin is PinnedBuild.Result.Mismatch) "\nNOT VOID STRANGER ${PinnedBuild.VERSION}, AS YOU CHOSE." else ""
+                )
+            }
         }
     }
 

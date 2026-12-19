@@ -82,6 +82,8 @@ class ImporterTest {
             assertEquals(bytes.size.toLong(), m.size)
             val md = java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
             assertEquals(md, m.md5)
+            val sha = java.security.MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+            assertEquals(sha, m.sha1)
         }
         assertTrue(dest.listFiles()!!.none { it.name.endsWith(".part") })
         assertTrue(InstallVerifier.quickCheck(manifest).isEmpty())
@@ -159,6 +161,11 @@ class ImporterTest {
     @Test fun manifestRoundTripsThroughJson() {
         val m = InstallManifest("/x/y", true, listOf(ManifestFile("data.win", 5, "ab"), ManifestFile("options.ini", 1, "cd")), 42L)
         assertEquals(m, InstallManifest.fromJson(m.toJson()))
+        val withSha = m.copy(files = m.files.map { it.copy(sha1 = "0123456789abcdef0123456789abcdef01234567") })
+        assertEquals(withSha, InstallManifest.fromJson(withSha.toJson()))
+        // a manifest written before the version check has no sha1 field
+        val legacy = """{"version":1,"dir":"/x","onSd":false,"importedAt":1,"files":[{"name":"data.win","size":5,"md5":"ab"}]}"""
+        assertEquals("", InstallManifest.fromJson(legacy)!!.files.single().sha1)
         assertNull(InstallManifest.fromJson("not json"))
     }
 
@@ -287,5 +294,73 @@ class HudVisibilityTest {
         assertFalse(VsProbes.hudVisible(intArrayOf(0, 0, 0, 0)))
         assertFalse(VsProbes.hudVisible(IntArray(0)))
         assertTrue(VsProbes.hudVisible(intArrayOf(0, 1, 0, 0)))
+    }
+}
+
+class PinnedBuildTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun pinned() = PinnedBuild.FILES.map { ManifestFile(it.name, it.size, "md5", it.sha1) }
+
+    @Test fun theFivePinnedFilesAreTheRequiredFiles() {
+        assertEquals(GameFiles.REQUIRED.sorted(), PinnedBuild.FILES.map { it.name }.sorted())
+    }
+
+    @Test fun exactSizesAndSha1sMatch() {
+        assertEquals(PinnedBuild.Result.Match, PinnedBuild.check(pinned()))
+        assertEquals(PinnedBuild.Result.Match, PinnedBuild.check(pinned().map { it.copy(sha1 = it.sha1.uppercase()) }))
+    }
+
+    @Test fun aDifferentSha1NamesTheFile() {
+        val files = pinned().map { if (it.name == "data.win") it.copy(sha1 = "0".repeat(40)) else it }
+        assertEquals(PinnedBuild.Result.Mismatch(listOf("data.win")), PinnedBuild.check(files))
+    }
+
+    @Test fun aDifferentSizeIsAMismatchEvenWithoutASha1() {
+        val files = pinned().map { if (it.name == "options.ini") it.copy(size = 67, sha1 = "") else it }
+        assertEquals(PinnedBuild.Result.Mismatch(listOf("options.ini")), PinnedBuild.check(files))
+    }
+
+    @Test fun anOldInstallWithoutSha1sIsUnknownNotAMismatch() {
+        assertEquals(PinnedBuild.Result.Unknown, PinnedBuild.check(pinned().map { it.copy(sha1 = "") }))
+    }
+
+    @Test fun aMissingFileIsAMismatch() {
+        assertEquals(PinnedBuild.Result.Mismatch(listOf("audiogroup1.dat")), PinnedBuild.check(pinned().filter { it.name != "audiogroup1.dat" }))
+    }
+
+    @Test fun theWarningAsksOncePerImportAndNeverForAMatch() {
+        val mismatch = PinnedBuild.Result.Mismatch(listOf("data.win"))
+        assertTrue(PinnedBuild.needsWarning(mismatch, importedAt = 100, acceptedFor = 0))
+        assertTrue(PinnedBuild.needsWarning(mismatch, importedAt = 100, acceptedFor = 99)) // a newer import asks again
+        assertFalse(PinnedBuild.needsWarning(mismatch, importedAt = 100, acceptedFor = 100)) // CONTINUE is remembered
+        assertTrue(PinnedBuild.needsWarning(mismatch, importedAt = 0, acceptedFor = 0)) // 0 is "never answered", not an answer
+        assertFalse(PinnedBuild.needsWarning(PinnedBuild.Result.Match, 100, 0))
+        assertFalse(PinnedBuild.needsWarning(PinnedBuild.Result.Unknown, 100, 0))
+    }
+
+    @Test fun anImportOfOtherFilesIsAcceptedAndFlaggedAfterwards() {
+        // The importer never refuses a different build: it copies, then the version check says "mismatch".
+        val data = mapOf(
+            "data.win" to ByteArray(1000) { it.toByte() }, "audiogroup1.dat" to ByteArray(2000) { 1 }, "audiogroup2.dat" to ByteArray(3000) { 2 },
+            "voidstranger_data.csv" to "a\n".toByteArray(), "options.ini" to "b\n".toByteArray(),
+        )
+        val src = MapSource(data)
+        val manifest = Importer(tmp.newFolder("g"), { Long.MAX_VALUE / 2 }).import(src, GameFiles.plan(src.list()), false)
+        assertTrue(PinnedBuild.check(manifest.files) is PinnedBuild.Result.Mismatch)
+        assertEquals(5, (PinnedBuild.check(manifest.files) as PinnedBuild.Result.Mismatch).files.size)
+    }
+
+    @Test fun fullCheckFillsInSha1sForAnOldManifest() {
+        val src = MapSource(mapOf(
+            "data.win" to ByteArray(100) { 3 }, "audiogroup1.dat" to ByteArray(100) { 4 }, "audiogroup2.dat" to ByteArray(100) { 5 },
+            "voidstranger_data.csv" to ByteArray(10) { 6 }, "options.ini" to ByteArray(10) { 7 },
+        ))
+        val dest = tmp.newFolder("old")
+        val fresh = Importer(dest, { Long.MAX_VALUE / 2 }).import(src, GameFiles.plan(src.list()), false)
+        val old = fresh.copy(files = fresh.files.map { it.copy(sha1 = "") })
+        val result = InstallVerifier.fullCheckHashes(old)
+        assertTrue(result.problems.isEmpty())
+        assertEquals(fresh.files, result.measured.files)
     }
 }

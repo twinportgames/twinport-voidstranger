@@ -29,7 +29,13 @@ class Settings(private val store: KeyValueStore) {
         get() = store.getBoolean(KEY_FPS, false)
         set(v) = store.putBoolean(KEY_FPS, v)
 
+    /** The import (its `importedAt`) whose version warning the player answered CONTINUE to. A new import asks again. */
+    var versionWarningAcceptedFor: Long
+        get() = store.getString(KEY_VERSION_OK)?.toLongOrNull() ?: 0L
+        set(v) = store.putString(KEY_VERSION_OK, v.toString())
+
     private companion object {
+        const val KEY_VERSION_OK = "version_warning_accepted_for"
         const val KEY_TOUCH = "touch_controls"
         const val KEY_FPS = "fps_counter"
     }

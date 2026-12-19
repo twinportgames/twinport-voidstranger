@@ -47,6 +47,7 @@ class Importer(private val destDir: File, private val freeSpace: (File) -> Long 
             val part = File(destDir, "$stored.part")
             val finalFile = File(destDir, stored)
             val digest = MessageDigest.getInstance("MD5")
+            val sha1 = MessageDigest.getInstance("SHA-1")
             var copied = 0L
             try {
                 source.open(file).use { input ->
@@ -57,6 +58,7 @@ class Importer(private val destDir: File, private val freeSpace: (File) -> Long 
                             if (n < 0) break
                             out.write(buf, 0, n)
                             digest.update(buf, 0, n)
+                            sha1.update(buf, 0, n)
                             copied += n
                             progress(ImportProgress(i, plan.files.size, stored, done + copied, total))
                         }
@@ -73,7 +75,7 @@ class Importer(private val destDir: File, private val freeSpace: (File) -> Long 
                     finalFile.delete()
                     throw VerificationException(stored, copied, srcMd5, finalFile.length(), back)
                 }
-                manifestFiles += ManifestFile(stored, copied, srcMd5)
+                manifestFiles += ManifestFile(stored, copied, srcMd5, hex(sha1.digest()))
             } catch (e: Exception) {
                 part.delete()
                 // A failed import must not leave a plausible-looking partial game behind.
@@ -89,20 +91,29 @@ class Importer(private val destDir: File, private val freeSpace: (File) -> Long 
 }
 
 object Md5 {
-    fun of(file: File, onProgress: (Long) -> Unit = {}): String {
-        val d = MessageDigest.getInstance("MD5")
+    fun of(file: File, onProgress: (Long) -> Unit = {}): String = Hashes.of(file, onProgress).md5
+}
+
+/** MD5 and SHA-1 of a file, from one read. */
+data class FileHashes(val size: Long, val md5: String, val sha1: String)
+
+object Hashes {
+    fun of(file: File, onProgress: (Long) -> Unit = {}): FileHashes {
+        val md5 = MessageDigest.getInstance("MD5")
+        val sha1 = MessageDigest.getInstance("SHA-1")
+        var total = 0L
         FileInputStream(file).use { input ->
             val buf = ByteArray(256 * 1024)
-            var total = 0L
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
-                d.update(buf, 0, n)
+                md5.update(buf, 0, n); sha1.update(buf, 0, n)
                 total += n
                 onProgress(total)
             }
         }
-        return d.digest().joinToString("") { "%02x".format(it) }
+        fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+        return FileHashes(total, hex(md5.digest()), hex(sha1.digest()))
     }
 }
 
@@ -119,14 +130,20 @@ object InstallVerifier {
     }
 
     /** Slow (reads everything): re-hashes every file. */
-    fun fullCheck(manifest: InstallManifest, progress: (String) -> Unit = {}): List<String> {
+    fun fullCheck(manifest: InstallManifest, progress: (String) -> Unit = {}): List<String> = fullCheckHashes(manifest, progress).problems
+
+    /** What [fullCheckHashes] found: the problems, and the manifest with every file's SHA-1 filled in from what is on disk. */
+    class FullCheck(val problems: List<String>, val measured: InstallManifest)
+
+    fun fullCheckHashes(manifest: InstallManifest, progress: (String) -> Unit = {}): FullCheck {
         val problems = quickCheck(manifest).toMutableList()
-        if (problems.isNotEmpty()) return problems
-        for (f in manifest.files) {
+        if (problems.isNotEmpty()) return FullCheck(problems, manifest)
+        val files = manifest.files.map { f ->
             progress(f.name)
-            val got = Md5.of(File(manifest.dir, f.name))
-            if (got != f.md5) problems += "${f.name} md5 is $got, expected ${f.md5}"
+            val h = Hashes.of(File(manifest.dir, f.name))
+            if (h.md5 != f.md5) problems += "${f.name} md5 is ${h.md5}, expected ${f.md5}"
+            f.copy(sha1 = h.sha1)
         }
-        return problems
+        return FullCheck(problems, manifest.copy(files = files))
     }
 }
