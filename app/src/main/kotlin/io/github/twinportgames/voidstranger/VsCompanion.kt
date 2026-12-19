@@ -131,10 +131,6 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     fun save() = notebook.save()
     fun close() = notebook.close()
-    /** L1/R1 flip notebook pages while the notebook has focus; returns true when it took the key. */
-    fun onKey(e: android.view.KeyEvent) = notebook.onKey(e)
-    /** Other controller input hands focus back to the game. */
-    fun onGameInput() = notebook.onGameInput()
     fun setDrawerOpen(open: Boolean) = notebook.setDrawerOpen(open)
 
 

@@ -42,7 +42,7 @@ import java.io.File
 /**
  * Runs Void Stranger through the Butterscotch runner. The controller reaches the game as a real gamepad (gamepad_*, ADR 0014)
  * so the game shows its own controller prompts. The companion screen is a Presentation on a second display (ADR 0003) or a
- * drawer in single-screen mode. Back (and the controller's Select) opens an in-app menu; only "Quit to launcher" leaves.
+ * drawer in single-screen mode. Back (the Android button, not a controller button) opens an in-app menu; only "Quit to launcher" leaves.
  */
 class GameActivity : Activity(), RunnerHost.Listener {
     private lateinit var paths: AppPaths
@@ -59,6 +59,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private var gameSurface: SurfaceView? = null
     private val handler = Handler(Looper.getMainLooper())
     private var virtualPadConnected = false
+    private var textFocus = false
 
     private val menuModel = MenuModel(4)
     private lateinit var menu: PixelMenuView
@@ -79,6 +80,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private val poller = object : Runnable {
         override fun run() {
             runner?.let { companion?.onSnapshot(it.snapshot) }
+            syncTextFocus()
             handler.postDelayed(this, 400)
         }
     }
@@ -166,7 +168,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         drawerHost?.removeAllViews()
         if (display != null) {
             drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-            presentation = CompanionPresentation(this, display, { companion?.isTextEditing != true && dispatchKeyEvent(it) }, { dispatchGenericMotionEvent(it) }, { onTouched() }).also {
+            presentation = CompanionPresentation(this, display, { onTouched() }).also {
                 val c = VsCompanion(it.context, host(true)); companion = c
                 it.setContentView(c.view); it.show()
             }
@@ -209,6 +211,19 @@ class GameActivity : Activity(), RunnerHost.Listener {
         android.view.PixelCopy.request(sv, bmp, { result -> handler.post { onResult(if (result == android.view.PixelCopy.SUCCESS) bmp else null) } }, handler)
     }
 
+    /** Typing a note needs the soft keyboard, so the companion window is focusable only while the notebook text field is open. */
+    private fun syncTextFocus() {
+        val editing = companion?.isTextEditing == true
+        if (editing != textFocus) { textFocus = editing; router?.releaseAll(); presentation?.setTextFocus(editing); if (!editing) router?.refresh() }
+    }
+
+    /** Any focus change releases every held button so none stays stuck in the game (ADR 0015). */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        router?.releaseAll()
+        if (hasFocus && !menuOpen) router?.refresh()
+    }
+
     private fun onTouched() { policy.onTouch(); companion?.setTouchButtonsVisible(policy.buttonsVisible) }
     private fun noteGamepad() { policy.onGamepadInput(); companion?.setTouchButtonsVisible(policy.buttonsVisible) }
 
@@ -237,16 +252,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         if (isPhysicalPad(e)) noteGamepad()
-        if (isPhysicalPad(e) && !menuOpen) {
-            if (companion?.onKey(e) == true) return true // L1/R1 flip notebook pages while the notebook has focus
-            if (e.keyCode != KeyEvent.KEYCODE_BUTTON_L1 && e.keyCode != KeyEvent.KEYCODE_BUTTON_R1) companion?.onGameInput()
-        }
         if (menuOpen) return menuKey(e)
-        if (isPhysicalPad(e) && e.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
-            // The game quits on Select (V4); only "Quit to launcher" may leave, so Select opens the menu instead.
-            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) openMenu()
-            return true
-        }
+        // ADR 0015: every controller button goes to the game, Select included. Only the Android Back button opens our menu.
         if (router?.handleKeyEvent(e) == true) return true
         return super.dispatchKeyEvent(e)
     }

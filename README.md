@@ -20,7 +20,7 @@ Saves live in the app's private storage. **EXPORT SAVES** writes them as one zip
 ## Playing
 
 - **Controller:** the pad is fed to the game as a real gamepad (`gamepad_*`), so Void Stranger shows its own controller prompts and uses its own gamepad bindings. The D-pad (hat axes), sticks and face buttons all work. At the title, hold A until the bar fills.
-- **Back button** (and the controller's **Select**) opens the in-app menu: Resume, Settings, Save export, Quit to launcher. Only Quit leaves the game. Select opens the menu instead of reaching the game, because the game itself quits on Select.
+- **Back button** (the Android Back button only) opens the in-app menu: Resume, Settings, Save export, Quit to launcher. Controller buttons, Select included, always go to the game (ADR 0015). Note that Void Stranger itself quits on Select, which now returns you to the launcher.
 - **Settings:** *Touch controls* Auto / On / Off decides whether the touch PAUSE button shows (Auto hides it once you use a controller and shows it again when you touch the screen). *FPS counter* shows the frame rate on the companion screen.
 
 ## Companion screen (v0.1)
@@ -78,5 +78,5 @@ Test saves and settings were copied off the device with `run-as`, then cleared (
 1. Play, and reach any floor. The strip at the top of display 2 should say FLOOR n (and LOCUSTS nn when the game's HUD shows locusts). Open the game's pause menu or go back to the title: the strip should go blank, as the HUD does.
 2. Tap + on the notebook to add a page: it is tagged with the floor. Tap the page preview to edit: WRITE (type a note), SHOT (copies the game screen), DRAW (pen, eraser, colours), DONE. Flip pages with the arrows or by swiping the preview.
 3. Walk to another floor and add a page: a different floor tag. Long-press the preview for DELETE PAGE and MOVE EARLIER/LATER.
-4. Known: the notebook still has its own focus model; L1/R1 page flipping may take those buttons from the game while the notebook has focus (see CORE-COPY.md).
+4. The companion is touch-only (ADR 0015): the controller, L1/R1 and Select all go to the game; the companion window never takes key focus (except while a note is being typed, for the soft keyboard). Check no game button sticks after touching the companion.
 5. Another app (`rip.moth.cocoonshell`, an external-display activity) was drawing on display 2 during the last test and covered the companion; close it first if display 2 shows coloured squares.
