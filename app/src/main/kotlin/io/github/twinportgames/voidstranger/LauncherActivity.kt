@@ -36,6 +36,7 @@ class LauncherActivity : Activity() {
     private var status = ""
     private var busy = false
     private var confirmRemove = false
+    private var showingLicenses = false
     private lateinit var statusLabel: PixelLabel
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,8 +75,21 @@ class LauncherActivity : Activity() {
         return b
     }
 
+    private fun showLicenses() { showingLicenses = true; refresh() }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() { if (showingLicenses) { showingLicenses = false; refresh() } else super.onBackPressed() }
+
     private fun refresh() {
         column.removeAllViews()
+        if (showingLicenses) {
+            label("LICENSES", 4, true, 12)
+            val text = try { assets.open("licenses.txt").bufferedReader().use { it.readText() } } catch (e: Exception) { "LICENSE TEXT MISSING FROM THE APP." }
+            val back = button({ "BACK" }, true) { showingLicenses = false; refresh() }
+            column.addView(LicensesView(this, text).also { it.applyStyle(style) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (14 * resources.displayMetrics.density).toInt() })
+            back.requestFocus()
+            return
+        }
         label("VOID STRANGER", 4, true, 4)
         label("TWINPORT  V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: ""), 1, true, 20)
         val manifest = paths.readManifest()
@@ -107,6 +121,7 @@ class LauncherActivity : Activity() {
                 button({ if (confirmRemove) "TAP AGAIN: DELETE GAME DATA" else "REMOVE GAME DATA" }) { if (confirmRemove) removeData() else { confirmRemove = true; refresh() } }
             }
         }
+        button({ "LICENSES" }) { showLicenses() }
         val gap = (14 * resources.displayMetrics.density).toInt()
         (statusLabel.parent as? android.view.ViewGroup)?.removeView(statusLabel)
         column.addView(statusLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })

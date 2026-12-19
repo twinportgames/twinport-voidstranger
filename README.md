@@ -54,6 +54,6 @@ Saves, settings and notes live in the app's private storage, so uninstalling the
 
 ## Licence and source
 
-The app is licensed under the **GNU Affero General Public License, version 3** (see `LICENSE`), because Butterscotch is. The complete corresponding source is this repository plus the Butterscotch commit named in `NOTICE`; `scripts/fetch-butterscotch.sh` fetches that commit and applies `patches/butterscotch/`. See `NOTICE` for the third-party components.
+The app is licensed under the **GNU Affero General Public License, version 3** (see `LICENSE`), because Butterscotch is. The complete corresponding source is this repository plus the Butterscotch commit named in `NOTICE`; `scripts/fetch-butterscotch.sh` fetches that commit and applies `patches/butterscotch/`. See `NOTICE` for the third-party components; their licence texts are in the app under **LICENSES** in the launcher.
 
 Building from source and development notes: `docs/DEVELOPMENT.md`. Release steps for maintainers: `RELEASING.md`.
