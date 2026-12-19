@@ -54,7 +54,8 @@ class LauncherActivity : Activity() {
         setContentView(ScrollView(this).apply { setBackgroundColor(style.bg); isFillViewport = true; addView(holder, -1, -2) })
         statusLabel = PixelLabel(this, { status }, 1).also { it.applyStyle(style) }
         refresh()
-        handleDebugImport(intent)
+        // Only the first intent of this process: an activity recreated later must not replay the debug extras.
+        if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
@@ -82,7 +83,7 @@ class LauncherActivity : Activity() {
         var first: View? = null
         when {
             manifest == null -> {
-                label("FIRST RUN\nPICK YOUR OWN VOID STRANGER INSTALL: THE STEAM FOLDER OR A ZIP OF IT. IT IS COPIED AND CHECKED FILE BY FILE.", 1, bottom = 8)
+                label("FIRST RUN\nChoose your Void Stranger game folder, or a .zip of it, from your PC copy. Every file is checked after copying.", 1, bottom = 8)
                 first = button({ "IMPORT FOLDER" }, true) { pickFolder() }
                 button({ "IMPORT ZIP" }) { pickZip() }
                 button({ "IMPORT SAVES" }) { pickSaveImport() }
@@ -138,9 +139,10 @@ class LauncherActivity : Activity() {
         }
     }
 
-    /** Debug builds only: `--es import_dir <folder>` imports a staged install without the picker (used for device tests). */
+    /** Debug builds only: `--es import_dir <folder>` imports a staged install without the picker, `--ez autoplay true` presses Play (used for device tests). */
     private fun handleDebugImport(i: Intent?) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        if (i?.getBooleanExtra("autoplay", false) == true) { i.removeExtra("autoplay"); startActivity(Intent(this, GameActivity::class.java)); return }
         val dir = i?.getStringExtra("import_dir") ?: return
         i.removeExtra("import_dir")
         runImport { DirSource(File(dir)) }
@@ -201,6 +203,7 @@ class LauncherActivity : Activity() {
     }
 
     private companion object {
+        var debugIntentHandled = false
         const val REQ_FOLDER = 1
         const val REQ_ZIP = 2
         const val REQ_SAVES_OUT = 3

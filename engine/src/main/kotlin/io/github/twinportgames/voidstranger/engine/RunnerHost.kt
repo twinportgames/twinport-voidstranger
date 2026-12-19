@@ -12,7 +12,13 @@ import java.util.concurrent.Future
 data class GridProbe(val objectName: String, val variableName: String, val x: Int, val y: Int)
 
 /** What the render thread publishes for the UI. [probeValues] lines up with the probes (NaN when unavailable). */
-data class RunnerSnapshot(val fps: Int = 0, val roomIndex: Int = -1, val probeValues: DoubleArray = DoubleArray(0))
+data class RunnerSnapshot(
+    val fps: Int = 0,
+    val roomIndex: Int = -1,
+    val probeValues: DoubleArray = DoubleArray(0),
+    /** global.palette_array: 4 colours x (r, g, b) in 0..1 (the current palette of the game), or NaNs before it is set. */
+    val palette: DoubleArray = DoubleArray(12) { Double.NaN },
+)
 
 /**
  * Owns the EGL context and the single render thread, runs the Butterscotch loop and applies the queued gamepad events.
@@ -44,6 +50,8 @@ class RunnerHost(
         private set
     private var loop: Future<*>? = null
     private var runnerStarted = false
+    private var holdsGate = false
+    @Volatile private var closed = false
 
     // ---- thread-safe input; applied between beginFrame and stepAndDraw ----
     override fun gamepadConnected(slot: Int, name: String?) { queue.add(Runnable { ButterscotchNative.gamepadConnected(slot, name) }) }
@@ -51,9 +59,10 @@ class RunnerHost(
     override fun gamepadButton(slot: Int, button: Int, isDown: Boolean) { queue.add(Runnable { ButterscotchNative.gamepadButton(slot, button, isDown) }) }
     override fun gamepadAxis(slot: Int, axis: Int, value: Float) { queue.add(Runnable { ButterscotchNative.gamepadAxis(slot, axis, value) }) }
 
-    fun onSurfaceResized(width: Int, height: Int) { exec.submit { egl.updateSize(width, height) } }
+    fun onSurfaceResized(width: Int, height: Int) { if (!closed) exec.submit { egl.updateSize(width, height) } }
 
     fun startRenderLoop(surface: Surface) {
+        if (closed) return
         check(loop == null) { "render loop already running" }
         looping = true
         loop = exec.submit { runLoop(surface) }
@@ -66,7 +75,15 @@ class RunnerHost(
         loop = null
     }
 
+    /**
+     * Stops the loop and tears the runner and the GL context down. Safe to call from any thread and more than once; a game
+     * save is synchronous inside a frame, so stopping between frames never leaves a save half written. A later [RunnerHost]
+     * waits for this to finish before it starts its own runner (the native runner is a singleton).
+     */
     fun shutdown() {
+        if (closed) return
+        closed = true
+        Log.w(TAG, "shutdown begin")
         stopRenderLoop()
         exec.submit {
             if (runnerStarted) {
@@ -74,19 +91,26 @@ class RunnerHost(
                 runnerStarted = false
             }
             egl.teardown()
-            ButterscotchNative.setActiveLogFile(null)
+            if (holdsGate) { ButterscotchNative.setActiveLogFile(null); releaseGate() }
         }.get()
         exec.shutdown()
+        Log.w(TAG, "shutdown done")
     }
 
     private fun runLoop(surface: Surface) {
         try {
             if (!egl.bindWindow(surface)) { Log.e(TAG, "EGL bind failed"); return }
             if (!runnerStarted) {
+                // The native runner and its log file are process-wide singletons: wait for a previous host (an activity that
+                // is still finishing) to tear its runner down before starting ours.
+                if (!gate.tryAcquire(15, java.util.concurrent.TimeUnit.SECONDS)) { Log.e(TAG, "previous runner never shut down"); listener.onStartFailed(); return }
+                holdsGate = true
                 ButterscotchNative.setActiveLogFile(logPath)
                 // osType 0 = Windows: the value the stock app reports, and what V3/V4 ran with.
                 if (!ButterscotchNative.startRunner(dataWinPath, savesPath, 0, 0)) {
                     Log.e(TAG, "startRunner failed for $dataWinPath")
+                    ButterscotchNative.setActiveLogFile(null)
+                    releaseGate()
                     listener.onStartFailed()
                     return
                 }
@@ -126,6 +150,7 @@ class RunnerHost(
                             snapshot = RunnerSnapshot(
                                 fps, ButterscotchNative.getCurrentRoomIndex(),
                                 DoubleArray(probes.size) { i -> probes[i].let { ButterscotchNative.peekObjectGridCell(it.objectName, it.variableName, it.x, it.y) } },
+                                DoubleArray(12) { ButterscotchNative.peekGlobalArrayReal("palette_array", it) },
                             )
                         }
                         val hz = ButterscotchNative.getTargetFrameHz().toLong()
@@ -152,5 +177,14 @@ class RunnerHost(
         while (System.nanoTime() < deadline) { /* spin the last millisecond */ }
     }
 
-    private companion object { const val TAG = "RunnerHost" }
+    companion object {
+        private const val TAG = "RunnerHost"
+        /** One runner at a time per process. */
+        private val gate = java.util.concurrent.Semaphore(1)
+    }
+
+    /** [shutdown] on a background thread, so closing the activity never blocks the UI thread. */
+    fun shutdownAsync() { Thread({ shutdown() }, "RunnerShutdown").start() }
+
+    private fun releaseGate() { if (holdsGate) { holdsGate = false; gate.release() } }
 }

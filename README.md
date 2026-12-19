@@ -27,11 +27,12 @@ Saves live in the app's private storage. **EXPORT SAVES** writes them as one zip
 
 Drawn in the game's own black-and-white pixel style (ADR 0012), with an original 5x7 pixel font. On a second display it is a `Presentation` (ADR 0003); on a single screen it is a drawer opened with the NOTES tab.
 
-- **Notepad:** draw with a finger; one page per floor; UNDO STROKE and CLEAR.
-- **Floor tracker:** shows the floor number only if the game has one. It reads the same floor counter the game's HUD draws (`obj_inventory.ds_player_info[1,2]`) through the runner. It shows nothing else about floors, and nothing at the title or in menus.
+- **Notebook:** paged notebook shared with Sisyphus (pen, text, game snapshots, page flipping); a page is tagged with the floor only while the game shows one. A simplified browse/edit UI from the Sisyphus core is still to be synced (see CORE-COPY.md).
+- **Status strip:** floor number and locust count, small, at the top. Both are read from `obj_inventory.ds_player_info`, the grid the game's HUD object draws from (floor `[1,2]`, locusts `[1,1]`, shown only while the HUD flag `[0,1]` is set, two digits capped at 99). Nothing else is read, and nothing shows at the title or in menus.
+- **Palette:** the companion follows the palette chosen in the game (`global.palette_array`, read live through the runner): the darkest colour is the background, the lightest the ink, the third the borders.
 - **FPS counter** (toggle) and a touch **PAUSE** button (presses Start). There is no undo or restart button: Void Stranger has its own.
 
-Known limits: the floor tracker mirrors the counter without the HUD's own visibility conditions (unchecked against every area), and the touch controls cover only the PAUSE button, not a full on-screen pad. See `docs` notes in the commit message.
+Known limits: the floor and locust readouts follow the HUD's data, not every branch of the HUD's draw code (the HUD draws different layouts near some objects), and the touch controls cover only the PAUSE button, not a full on-screen pad. Old notes keep the ink colour they were saved with when the palette changes.
 
 ## Building
 
@@ -48,4 +49,26 @@ Layout: `engine/` (Butterscotch native build, JNI class, EGL and render thread, 
 
 ## Debug-build helper
 
-A debuggable build accepts `adb shell am start -n io.github.twinportgames.voidstranger/.LauncherActivity --es import_dir <folder>` to run the same import (copy, verify, storage choice) from a staged folder without the picker. Release builds ignore it.
+A debuggable build accepts `adb shell am start -n io.github.twinportgames.voidstranger/.LauncherActivity --es import_dir <folder>` to run the same import (copy, verify, storage choice) from a staged folder without the picker. `--ez autoplay true` presses Play. Release builds ignore both.
+
+## Device test (Retroid Pocket Duo, 2026-12-19)
+
+Checked on the device: SD-card import of the user's own files (294 MB, size and MD5), launch to the game, controller prompts, the companion on display 2 (floor 8 and 4 locusts matched the HUD), the companion following the game's palette (gray to red), the Back menu, Quit to launcher, the game's own Quit Game, and Play again afterwards. User feedback: "Void Stranger seems to work perfectly fine so far".
+
+Two bugs found and fixed on the way: the game's **Quit Game** did nothing (Butterscotch `script_execute` read a script asset index as a function index; patch 0008), and a controller button release that arrived after the game closed pressed Play in the launcher again.
+
+## Still to check by hand
+
+- **Notebook per floor:** make a page on one floor (+PAGE, draw), walk to another floor, add a page: each page should show its own floor tag. Flip with the arrows (or L1/R1 after touching the notebook).
+- **Floor and locusts:** they should appear only while the game's HUD shows them, and disappear at the title and in menus. Collect or spend a locust and watch the number follow the HUD.
+- **Palette:** change it in the game (Settings, Graphics, Palette: hold A on the row, then left/right); the companion colours follow within a second.
+- **Back button menu:** opens, Resume works, Settings toggles touch controls and FPS, only Quit to launcher leaves.
+- **Save export:** Back menu, SAVE EXPORT, pick a folder; then the launcher's IMPORT SAVES restores it.
+- **Quit then replay:** Quit to launcher (and the game's own Quit Game), then Play again; the game should start normally.
+
+## Test state backups
+
+Test saves and settings were copied off the device with `run-as`, then cleared (imported game files kept), so the game starts fresh. Local only, not in the repo:
+
+- this app: `work/save-backups/io.github.twinportgames.voidstranger/20261219-015104` (`app-state.tar`: saves, settings)
+- stock Butterscotch app, Void Stranger save only: `work/save-backups/net.perfectdreams.butterscotch/20261219-015111` (`voidstranger-saves.tar`). Its other library entries were not touched.

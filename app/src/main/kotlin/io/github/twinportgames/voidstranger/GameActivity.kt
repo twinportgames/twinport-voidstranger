@@ -56,6 +56,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private var drawer: DrawerLayout? = null
     private var drawerHost: FrameLayout? = null
     private var surfaceHolder: FrameLayout? = null
+    private var gameSurface: SurfaceView? = null
     private val handler = Handler(Looper.getMainLooper())
     private var virtualPadConnected = false
 
@@ -89,6 +90,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
             override fun notesDir(): File = paths.notesDir
             override fun fpsEnabled() = settings.fpsCounter
             override fun setFpsEnabled(enabled: Boolean) { settings.fpsCounter = enabled }
+            override fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) = this@GameActivity.captureTopScreen(onResult)
         }
     }
 
@@ -106,8 +108,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
         paths.activeSlotDir.mkdirs(); paths.logFile.parentFile?.mkdirs()
         val r = RunnerHost(
             File(manifest.dir, "data.win").path, paths.activeSlotDir.path, paths.logFile.path,
-            // The HUD's own floor counter (see VsCompanion).
-            listOf(GridProbe("obj_inventory", "ds_player_info", 1, 2)), this,
+            // The HUD's own floor and locust numbers (see VsProbes).
+            VsProbes.ALL, this,
         )
         runner = r
         router = GamepadRouter(r)
@@ -115,6 +117,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val surface = SurfaceView(this)
+        gameSurface = surface
         surface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) { r.startRenderLoop(holder.surface) }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) { r.onSurfaceResized(width, height) }
@@ -170,9 +173,14 @@ class GameActivity : Activity(), RunnerHost.Listener {
         } else {
             drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
             val c = VsCompanion(this, host(false)); companion = c
+            drawer?.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+                override fun onDrawerOpened(v: View) { c.setDrawerOpen(true) }
+                override fun onDrawerClosed(v: View) { c.setDrawerOpen(false) }
+            })
             drawerHost?.addView(c.view, ViewGroup.LayoutParams(-1, -1))
             addDrawerTab()
         }
+        companion?.onStyleChanged = ::followPalette
         companion?.setTouchButtonsVisible(policy.buttonsVisible)
     }
 
@@ -185,6 +193,20 @@ class GameActivity : Activity(), RunnerHost.Listener {
         tab.applyStyle(PixelStyle.monochrome(resources.displayMetrics.density))
         frame.addView(tab, FrameLayout.LayoutParams((120 * resources.displayMetrics.density).toInt(), (36 * resources.displayMetrics.density).toInt(), Gravity.TOP or Gravity.END))
         frame.removeView(menu); frame.addView(menu, FrameLayout.LayoutParams(-1, -1)) // keep the menu above the tab
+    }
+
+    private fun followPalette(st: PixelStyle) {
+        menu.applyStyle(st)
+        surfaceHolder?.findViewWithTag<io.github.twinportgames.core.PixelButton>("tab")?.applyStyle(st)
+        drawerHost?.setBackgroundColor(st.bg)
+    }
+
+    /** Copies the game surface as the player sees it (the companion drawer and menu are not part of it). */
+    private fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) {
+        val sv = gameSurface
+        if (sv == null || sv.width <= 0 || sv.height <= 0) { onResult(null); return }
+        val bmp = android.graphics.Bitmap.createBitmap(sv.width, sv.height, android.graphics.Bitmap.Config.ARGB_8888)
+        android.view.PixelCopy.request(sv, bmp, { result -> handler.post { onResult(if (result == android.view.PixelCopy.SUCCESS) bmp else null) } }, handler)
     }
 
     private fun onTouched() { policy.onTouch(); companion?.setTouchButtonsVisible(policy.buttonsVisible) }
@@ -215,6 +237,10 @@ class GameActivity : Activity(), RunnerHost.Listener {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (e.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
         if (isPhysicalPad(e)) noteGamepad()
+        if (isPhysicalPad(e) && !menuOpen) {
+            if (companion?.onKey(e) == true) return true // L1/R1 flip notebook pages while the notebook has focus
+            if (e.keyCode != KeyEvent.KEYCODE_BUTTON_L1 && e.keyCode != KeyEvent.KEYCODE_BUTTON_R1) companion?.onGameInput()
+        }
         if (menuOpen) return menuKey(e)
         if (isPhysicalPad(e) && e.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) {
             // The game quits on Select (V4); only "Quit to launcher" may leave, so Select opens the menu instead.
@@ -346,9 +372,9 @@ class GameActivity : Activity(), RunnerHost.Listener {
         if (::dm.isInitialized) dm.unregisterDisplayListener(displayListener)
         router?.let { (getSystemService(Context.INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(it.listener) }
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backCallback)
-        companion?.save()
+        companion?.close()
         presentation?.dismiss()
-        runner?.shutdown() // stops the runner so a later Play can start it again
+        runner?.shutdownAsync() // stops the runner off the UI thread; a later Play waits for it
         super.onDestroy()
     }
 

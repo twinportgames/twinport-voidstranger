@@ -269,3 +269,15 @@ class SettingsTest {
         assertEquals(io.github.twinportgames.core.TouchControlsMode.AUTO, Settings(store).touchControls)
     }
 }
+
+class VsProbesTest {
+    private val nan = Double.NaN
+    @Test fun locustsShowOnlyWhileTheHudFlagIsSetAndAreTwoDigitsCappedAt99() {
+        assertNull(VsProbes.locustText(doubleArrayOf(3.0, 0.0, 5.0)))
+        assertNull(VsProbes.locustText(doubleArrayOf(3.0, nan, 5.0)))
+        assertNull(VsProbes.locustText(doubleArrayOf(3.0, 1.0, nan)))
+        assertEquals("05", VsProbes.locustText(doubleArrayOf(3.0, 1.0, 5.0)))
+        assertEquals("99", VsProbes.locustText(doubleArrayOf(3.0, 1.0, 150.0)))
+        assertEquals("00", VsProbes.locustText(doubleArrayOf(3.0, 1.0, -2.0)))
+    }
+}

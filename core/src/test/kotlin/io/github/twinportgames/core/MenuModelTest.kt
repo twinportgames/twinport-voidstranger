@@ -39,3 +39,17 @@ class PixelFontTest {
         assertTrue(PixelFont.glyph('☃').all { it == "#####" })
     }
 }
+
+class PaletteTest {
+    @Test fun usesDarkestAsBackgroundAndLightestAsInk() {
+        val p = doubleArrayOf(0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.5, 0.5, 0.5, 1.0, 0.5, 0.0)
+        val s = PixelStyle.fromPalette(p, 2f)!!
+        assertEquals(0xFF000000.toInt(), s.bg)
+        assertEquals(0xFFFF8000.toInt(), s.fg)
+    }
+
+    @Test fun incompleteOrMissingPaletteGivesNull() {
+        assertTrue(PixelStyle.fromPalette(DoubleArray(12) { Double.NaN }, 2f) == null)
+        assertTrue(PixelStyle.fromPalette(DoubleArray(3), 2f) == null)
+    }
+}

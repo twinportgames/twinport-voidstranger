@@ -1,0 +1,159 @@
+package io.github.twinportgames.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One finger-drawn line on a page. Points are normalised page coordinates, flat x,y pairs. [size] indexes pen sizes. */
+data class Stroke(val color: Int, val size: Int, val erase: Boolean, val points: List<Float>)
+
+/** A text note placed on a page at normalised ([x], [y]), its top-left corner. */
+class TextNote(var x: Float, var y: Float, var text: String, var color: Int)
+
+/**
+ * One notebook page: layers (snapshot PNG, legacy ink PNG, vector ink [strokes], [texts]) plus the
+ * [tag] it was given when created. The tag is only ever set from what the game showed at that
+ * moment (ADR 0012). The redo stack is not persisted.
+ */
+class NotebookPage(val id: String, val tag: String?, val createdAt: Long) {
+    /** `<id>.snap.png` exists: the top-screen snapshot used as the background. */
+    var hasSnapshot = false
+    /** `<id>.ink.png` exists: ink from an old per-level notepad file, drawn under the strokes. */
+    var hasInkBase = false
+    val strokes = mutableListOf<Stroke>()
+    val texts = mutableListOf<TextNote>()
+    private val redoStack = mutableListOf<Stroke>()
+
+    val snapshotFile get() = "$id.snap.png"
+    val inkFile get() = "$id.ink.png"
+
+    val canUndo get() = strokes.isNotEmpty()
+    val canRedo get() = redoStack.isNotEmpty()
+
+    fun addStroke(s: Stroke) { strokes.add(s); redoStack.clear() }
+
+    fun undo(): Boolean {
+        if (strokes.isEmpty()) return false
+        redoStack.add(strokes.removeAt(strokes.size - 1))
+        return true
+    }
+
+    fun redo(): Boolean {
+        if (redoStack.isEmpty()) return false
+        strokes.add(redoStack.removeAt(redoStack.size - 1))
+        return true
+    }
+
+    val isBlank get() = !hasSnapshot && !hasInkBase && strokes.isEmpty() && texts.isEmpty()
+}
+
+/** One notebook per game: an ordered list of pages and the page being shown. */
+class Notebook(private val idSource: () -> String = { java.util.UUID.randomUUID().toString().take(8) },
+               private val clock: () -> Long = { System.currentTimeMillis() }) {
+    val pages = mutableListOf<NotebookPage>()
+    var index = 0
+        private set
+
+    /** A fresh page ID for code that builds pages itself (migration). */
+    fun newPageId(): String = idSource()
+
+    val current: NotebookPage? get() = pages.getOrNull(index)
+
+    /** "3 / 12", or "0 / 0" for an empty notebook. */
+    val indicator: String get() = if (pages.isEmpty()) "0 / 0" else "${index + 1} / ${pages.size}"
+
+    /** Adds a page after the current one and shows it. [tag] must be null unless the game shows it now. */
+    fun addPage(tag: String?): NotebookPage {
+        val p = NotebookPage(newPageId(), tag, clock())
+        val at = if (pages.isEmpty()) 0 else index + 1
+        pages.add(at, p)
+        index = at
+        return p
+    }
+
+    /** Deletes the current page. The page that takes its place (or the new last page) becomes current. */
+    fun deleteCurrent(): NotebookPage? {
+        if (pages.isEmpty()) return null
+        val gone = pages.removeAt(index)
+        index = index.coerceAtMost(pages.size - 1).coerceAtLeast(0)
+        return gone
+    }
+
+    /** Moves the current page one place by [delta] (-1 earlier, +1 later). False at either end. */
+    fun moveCurrent(delta: Int): Boolean {
+        val to = index + delta
+        if (pages.isEmpty() || to !in pages.indices) return false
+        pages.add(to, pages.removeAt(index))
+        index = to
+        return true
+    }
+
+    /** Flips to the previous (-1) or next (+1) page. Stops at the ends. */
+    fun flip(delta: Int): Boolean {
+        val to = index + delta
+        if (to !in pages.indices) return false
+        index = to
+        return true
+    }
+
+    fun select(i: Int) { if (i in pages.indices) index = i }
+
+    /** PNG layer file names that pages use. Anything else of that kind in the folder is an orphan. */
+    fun referencedFiles(): Set<String> = buildSet {
+        for (p in pages) { if (p.hasSnapshot) add(p.snapshotFile); if (p.hasInkBase) add(p.inkFile) }
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("version", VERSION)
+        put("current", index)
+        put("pages", JSONArray().also { arr ->
+            for (p in pages) arr.put(JSONObject().apply {
+                put("id", p.id)
+                if (p.tag != null) put("tag", p.tag)
+                put("created", p.createdAt)
+                put("snapshot", p.hasSnapshot)
+                put("inkBase", p.hasInkBase)
+                put("strokes", JSONArray().also { sa ->
+                    for (s in p.strokes) sa.put(JSONObject().apply {
+                        put("c", s.color); put("s", s.size); put("e", s.erase)
+                        put("p", JSONArray().also { pa -> s.points.forEach { f -> pa.put(Math.round(f * 10000) / 10000.0) } })
+                    })
+                })
+                put("texts", JSONArray().also { ta ->
+                    for (t in p.texts) ta.put(JSONObject().apply { put("x", t.x.toDouble()); put("y", t.y.toDouble()); put("t", t.text); put("c", t.color) })
+                })
+            })
+        })
+    }
+
+    companion object {
+        const val VERSION = 1
+
+        /** Reads a notebook. Throws on malformed JSON; the caller decides what to do with the file. */
+        fun fromJson(json: String, newId: () -> String = { java.util.UUID.randomUUID().toString().take(8) },
+                     clock: () -> Long = { System.currentTimeMillis() }): Notebook {
+            val o = JSONObject(json)
+            val nb = Notebook(newId, clock)
+            val arr = o.optJSONArray("pages") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val po = arr.getJSONObject(i)
+                val p = NotebookPage(po.getString("id"), if (po.has("tag")) po.getString("tag") else null, po.optLong("created"))
+                p.hasSnapshot = po.optBoolean("snapshot")
+                p.hasInkBase = po.optBoolean("inkBase")
+                val sa = po.optJSONArray("strokes") ?: JSONArray()
+                for (j in 0 until sa.length()) {
+                    val so = sa.getJSONObject(j)
+                    val pa = so.getJSONArray("p")
+                    p.strokes.add(Stroke(so.getInt("c"), so.optInt("s"), so.optBoolean("e"), List(pa.length() / 2 * 2) { pa.getDouble(it).toFloat() }))
+                }
+                val ta = po.optJSONArray("texts") ?: JSONArray()
+                for (j in 0 until ta.length()) {
+                    val to = ta.getJSONObject(j)
+                    p.texts.add(TextNote(to.getDouble("x").toFloat(), to.getDouble("y").toFloat(), to.getString("t"), to.getInt("c")))
+                }
+                nb.pages.add(p)
+            }
+            nb.select(o.optInt("current"))
+            return nb
+        }
+    }
+}

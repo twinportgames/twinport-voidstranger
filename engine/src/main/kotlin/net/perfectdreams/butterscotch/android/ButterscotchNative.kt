@@ -40,6 +40,9 @@ object ButterscotchNative {
     /** NaN when the object, instance, variable or cell does not exist or is not a number. */
     external fun peekObjectGridCell(objectName: String, varName: String, x: Int, y: Int): Double
 
+    /** NaN when the global does not exist, is not an array, or the element is not a number. */
+    external fun peekGlobalArrayReal(varName: String, index: Int): Double
+
     @Volatile var currentTitle: String? = null
         private set
     @Volatile var gameWidth: Int = 0

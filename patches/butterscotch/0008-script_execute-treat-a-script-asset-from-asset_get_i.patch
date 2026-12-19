@@ -1,0 +1,54 @@
+From 70164c867bc0f159d5a3b19a620214bba0a7000e Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:36:05 +0100
+Subject: [PATCH] script_execute: treat a script asset from asset_get_index as
+ a SCPT index (fixes Void Stranger Quit Game)
+
+---
+ src/vm_builtins.c | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index cc5699d..d8fe46d 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -4872,10 +4872,20 @@ static RValue builtin_script_execute(VMContext* ctx, RValue* args, int32_t argCo
+         // Numeric script/function index
+         int32_t rawArg = RValue_toInt32(args[0]);
+         codeId = -1;
++        // A script asset reference (from asset_get_index) is a SCPT index, never a FUNC-table index.
++        bool isScriptAsset = args[0].type == RVALUE_ASSETREF && args[0].assetRefType == ASSET_TYPE_SCRIPT;
++        if (isScriptAsset && rawArg >= 0 && (uint32_t) rawArg < ctx->dataWin->scpt.count) {
++            // In GMS 2.3+ the SCPT entry may point at the global script that only defines the function; the body to run is "gml_Script_<name>".
++            const char* scriptName = ctx->dataWin->scpt.scripts[rawArg].name;
++            char bodyName[256];
++            snprintf(bodyName, sizeof(bodyName), "gml_Script_%s", scriptName != nullptr ? scriptName : "");
++            ptrdiff_t bodyIdx = shgeti(ctx->codeIndexByName, bodyName);
++            if (bodyIdx >= 0) codeId = ctx->codeIndexByName[bodyIdx].value;
++        }
+ 
+ #if IS_WAD17_OR_HIGHER_ENABLED
+         // In GMS 2.3+, "scriptName" in source code is compiled as a FUNC-table index (same as builtin_method). Resolve funcIdx -> codeIndex via codeIndexByName
+-        if (DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 0, 0) && rawArg >= 0 && ctx->dataWin->func.functionCount > (uint32_t) rawArg) {
++        if (!isScriptAsset && DataWin_isVersionAtLeast(ctx->dataWin, 2, 3, 0, 0) && rawArg >= 0 && ctx->dataWin->func.functionCount > (uint32_t) rawArg) {
+             const char* funcName = ctx->dataWin->func.functions[rawArg].name;
+             if (funcName != nullptr) {
+                 ptrdiff_t idx = shgeti(ctx->codeIndexByName, (char*) funcName);
+@@ -20325,6 +20335,14 @@ static RValue builtin_asset_get_index(VMContext* ctx, RValue* args, int32_t argC
+     char* name = RValue_toString(args[0], ctx->runner->dataWin);
+ 
+     int32_t value = shget(ctx->runner->assetsByName, name);
++    // Twinport: a script asset must stay distinguishable from a FUNC-table index. script_execute on a bare number in GMS 2.3+
++    // reads it as a function index, so Void Stranger's menu (script_execute(asset_get_index("end_game"))) ran an unrelated
++    // function and Quit Game did nothing. Tag the result as a script asset reference so script_execute uses the SCPT index.
++    DataWin* dw = ctx->runner->dataWin;
++    if (value >= 0 && (uint32_t) value < dw->scpt.count && dw->scpt.scripts[value].name != nullptr && strcmp(dw->scpt.scripts[value].name, name) == 0) {
++        free(name);
++        return RValue_makeAssetRef(value, ASSET_TYPE_SCRIPT);
++    }
+     free(name);
+     return RValue_makeReal(value);
+ }
+-- 
+2.50.1 (Apple Git-155)
+

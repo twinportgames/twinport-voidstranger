@@ -26,8 +26,10 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0004  appkit: make --headless actually run (hidden window is not a closed window)
   0005  Add --selftest-saves: in-runner round trip for ds_map_secure_*, ds_grid and buffer_peek
   0006  Add host queries: current room index and ds_grid cell peek (Twinport companion screen)
+  0007  Add host query: numeric element of a global array (the game's palette, for the companion screen)
+  0008  script_execute: treat a script asset from asset_get_index as a SCPT index (fixes Quit Game)
 
-Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 is new here.
+Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0008 are new here.
 
 Files in this repository derived from the Butterscotch Android frontend (src/android/frontend, AGPL-3.0):
   engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/EglHost.kt      (from ButterscotchEGL.kt)

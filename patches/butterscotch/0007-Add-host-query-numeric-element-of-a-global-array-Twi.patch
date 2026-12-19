@@ -1,0 +1,74 @@
+From ec5837b41518d6296f69af4b4eacb403ffb59dbc Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:19:56 +0100
+Subject: [PATCH] Add host query: numeric element of a global array (Twinport
+ palette)
+
+---
+ src/android/main.c | 12 ++++++++++++
+ src/vm_builtins.c  | 14 ++++++++++++++
+ src/vm_builtins.h  |  2 ++
+ 3 files changed, 28 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 8289a54..13e2044 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -198,6 +198,18 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekObjectGridCell)(JNIEnv* env, MAYBE_UNUSED j
+     return result;
+ }
+ 
++// Twinport: one numeric element of a global 1D array (NaN when unavailable). Render thread only.
++JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalArrayReal)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jVar, jint index) {
++    Runner* runner = gRunner;
++    double result = 0.0 / 0.0;
++    if (runner == nullptr || runner->currentRoom == nullptr) return result;
++    const char* var = (*env)->GetStringUTFChars(env, jVar, nullptr);
++    double value = 0.0;
++    if (VMBuiltins_peekGlobalArrayReal(runner, var, index, &value)) result = value;
++    (*env)->ReleaseStringUTFChars(env, jVar, var);
++    return result;
++}
++
+ JNIEXPORT void JNICALL JNI_FN(gotoRoom)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jint roomIndex) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 93311ec..cc5699d 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24745,6 +24745,20 @@ bool VMBuiltins_peekObjectGridCell(Runner* runner, const char* objectName, const
+     return true;
+ }
+ 
++// Host query (Twinport): one numeric element of a 1D array held in a global variable (e.g. global.palette_array). Render thread only.
++bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName, int32_t index, double* out) {
++    if (runner == nullptr || runner->vmContext == nullptr || runner->vmContext->globalScopeInstance == nullptr) return false;
++    VMContext* ctx = runner->vmContext;
++    ptrdiff_t slot = shgeti(ctx->varNameMap, (char*) varName);
++    if (0 > slot) return false;
++    RValue* ref = IntRValueHashMap_findSlot(&((Instance*) ctx->globalScopeInstance)->selfVars, ctx->varNameMap[slot].value);
++    if (ref == nullptr || ref->type != RVALUE_ARRAY || ref->array == nullptr || 0 > index || index >= GMLArray_length1D(ref->array)) return false;
++    RValue v = GMLArray_getOnArrayRef(ref, index);
++    if (v.type != RVALUE_REAL && v.type != RVALUE_INT32) return false;
++    *out = (double) RValue_toReal(v);
++    return true;
++}
++
+ void VMBuiltins_registerAll(VMContext* ctx) {
+     requireMessage(!ctx->registeredBuiltinFunctions, "Attempting to register all VMBuiltins, but it was already registered!");
+     ctx->registeredBuiltinFunctions = true;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index 965be43..b130ab4 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -296,4 +296,6 @@ void VMBuiltins_setVariable(VMContext* ctx, Instance* inst, int16_t builtinVarId
+ // Twinport host query: one numeric cell of a ds_grid held in a self variable of the first live instance of an object. Render thread only.
+ bool VMBuiltins_peekObjectGridCell(struct Runner* runner, const char* objectName, const char* varName, int32_t x, int32_t y, double* out);
+ 
++bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName, int32_t index, double* out);
++
+ #endif /* _BS_VM_BUILTINS_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

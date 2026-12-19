@@ -11,9 +11,22 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 
 /** Colours and pixel size of a companion screen. [unit] is the size of one font pixel in screen pixels (ADR 0012). */
-class PixelStyle(val bg: Int, val fg: Int, val unit: Int) {
+class PixelStyle(val bg: Int, val fg: Int, val unit: Int, val accent: Int = fg) {
     companion object {
         /** Black and white, with the pixel size picked from the screen density so text is about the same size on every display. */
+        /**
+         * The palette the game uses (ADR 0012): [palette] is 4 colours x (r, g, b) in 0..1, darkest first. The darkest is the
+         * background and the lightest the ink. Returns null until all 12 numbers are valid.
+         */
+        fun fromPalette(palette: DoubleArray, density: Float): PixelStyle? {
+            if (palette.size < 12 || palette.any { it.isNaN() }) return null
+            fun rgb(i: Int): Int {
+                fun ch(v: Double) = Math.round(v.coerceIn(0.0, 1.0) * 255).toInt()
+                return (0xFF shl 24) or (ch(palette[i * 3]) shl 16) or (ch(palette[i * 3 + 1]) shl 8) or ch(palette[i * 3 + 2])
+            }
+            return PixelStyle(rgb(0), rgb(3), monochrome(density).unit, rgb(2))
+        }
+
         fun monochrome(density: Float) = PixelStyle(Color.BLACK, Color.WHITE, Math.round(density * 1.5f).coerceAtLeast(2))
     }
 }
@@ -33,13 +46,29 @@ class PixelLabel(context: Context, private val text: () -> String, private val s
 
     fun applyStyle(s: PixelStyle) { style = s; requestLayout(); invalidate() }
 
-    private fun lines() = text().split('\n')
+    private var wrapWidth = Int.MAX_VALUE
+
+    /** Hard line breaks are kept; each paragraph is wrapped at word boundaries to the width the view was given. */
+    private fun lines(): List<String> {
+        val px = style.unit * scale
+        val out = ArrayList<String>()
+        for (para in text().split('\n')) {
+            var line = ""
+            for (word in para.split(' ')) {
+                val candidate = if (line.isEmpty()) word else "$line $word"
+                if (line.isNotEmpty() && PixelFont.measure(candidate, px) > wrapWidth) { out += line; line = word } else line = candidate
+            }
+            out += line
+        }
+        return out
+    }
 
     override fun onMeasure(w: Int, h: Int) {
         val px = style.unit * scale
+        wrapWidth = if (MeasureSpec.getMode(w) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE else MeasureSpec.getSize(w)
         val ls = lines()
-        val width = (ls.maxOfOrNull { PixelFont.measure(it, px) } ?: 0)
-        val height = ls.size * PixelFont.height(px) + (ls.size - 1) * px * 2
+        val width = ls.maxOfOrNull { PixelFont.measure(it, px) } ?: 0
+        val height = ls.size * PixelFont.height(px) + (ls.size - 1).coerceAtLeast(0) * px * 2
         setMeasuredDimension(resolveSize(width, w), resolveSize(height, h))
     }
 
@@ -65,6 +94,10 @@ class PixelButton(context: Context, private val label: () -> String, private val
     var filled = true
     /** Text size in font pixels per style unit. */
     var textScale = 2
+    /** Compatibility with callers that size text in pixels (the notebook): maps to the nearest whole font scale. */
+    var textSizePx: Float
+        get() = textScale * 7f * style.unit
+        set(v) { textScale = Math.round(v / (7f * style.unit)).coerceIn(1, 4) }
     private var pressedNow = false
 
     init { isClickable = true; isFocusable = true }
@@ -81,7 +114,7 @@ class PixelButton(context: Context, private val label: () -> String, private val
         val u = style.unit
         // A focused button (D-pad navigation) flips like a pressed one and gets a '>' marker.
         val solidFill = (filled != pressedNow) != isFocused
-        rect.color = style.fg
+        rect.color = style.accent
         c.notchedBox(0, 0, width, height, u, rect)
         if (!solidFill) {
             rect.color = style.bg
@@ -99,8 +132,17 @@ class PixelButton(context: Context, private val label: () -> String, private val
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect); invalidate()
     }
 
+    private fun isConfirmKey(keyCode: Int) = keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A
+    private var confirmDown = false
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (isConfirmKey(keyCode)) { if (event.repeatCount == 0) confirmDown = true; return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    /** Only a full press taps: the release of a press that started in another window (the game's Quit) must not trigger a button here. */
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A) { onTap(); return true }
+        if (isConfirmKey(keyCode)) { if (confirmDown) { confirmDown = false; onTap() }; return true }
         return super.onKeyUp(keyCode, event)
     }
 
@@ -133,7 +175,7 @@ class DitherBar(context: Context) : View(context) {
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(resolveSize(0, w), resolveSize(style.unit * 2, h))
 
     override fun onDraw(c: Canvas) {
-        paint.color = style.fg
+        paint.color = style.accent
         val u = style.unit
         var x = 0
         var col = 0
@@ -174,7 +216,7 @@ class PixelMenuView(context: Context, private val model: MenuModel, private val 
 
     fun applyStyle(s: PixelStyle) {
         style = s
-        setBackgroundColor(Color.argb(0xF0, 0, 0, 0))
+        setBackgroundColor((style.bg and 0x00FFFFFF) or (0xF0 shl 24))
         title.applyStyle(s)
         buttons.forEach { it.applyStyle(s) }
     }
