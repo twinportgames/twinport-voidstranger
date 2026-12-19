@@ -1,0 +1,160 @@
+{
+  "format": 1,
+  "kind": "port",
+  "name": "Void Stranger",
+  "game": "Void Stranger",
+  "original_platform": "windows",
+  "type": "source-port",
+  "upstream": "https://github.com/ButterscotchRunner/Butterscotch",
+  "license": "AGPL-3.0-or-later",
+  "description": "Plays Void Stranger from your own Steam copy with the Butterscotch GameMaker runner, native gamepad support and a companion screen on dual-screen handhelds.",
+  "genres": [
+    "puzzle",
+    "adventure"
+  ],
+  "dual_screen": true,
+  "steam": {
+    "appid": 2121980,
+    "depots": [
+      2121981
+    ]
+  },
+  "asset_pattern": "^twinport-voidstranger.*\\.apk$",
+  "assets": [
+    {
+      "id": "data-win",
+      "label": "The game data (data.win)",
+      "accepted": [
+        {
+          "sha1": "3c36c5c2fc6c8a80478df2b66f54deb57535866e",
+          "label": "Void Stranger 1.1.3 (Steam depot 2121981, manifest 6229122826867526209)"
+        }
+      ],
+      "manual": true,
+      "zip_ok": true,
+      "delivery": {
+        "mode": "in_app_picker"
+      },
+      "instructions_md": "Use your own Steam copy of Void Stranger, Windows build 1.1.3 (Steam app 2121980, depot 2121981, manifest 6229122826867526209). Get the game's folder onto the device (or zip it), open the app, and tap IMPORT FOLDER (the folder that holds data.win) or IMPORT ZIP. The app copies the five files below and checks every copy. Nothing from the game is included in this app.",
+      "romm": false,
+      "pc_files": {
+        "build": "windows",
+        "include": [
+          "data.win"
+        ],
+        "required": [
+          "data.win"
+        ],
+        "root_marker": "data.win"
+      }
+    },
+    {
+      "id": "audiogroup1-dat",
+      "label": "Audio group 1 (audiogroup1.dat)",
+      "accepted": [
+        {
+          "sha1": "23d119909bed0837954c8ed306a38605fde29989",
+          "label": "Void Stranger 1.1.3 (Steam depot 2121981, manifest 6229122826867526209)"
+        }
+      ],
+      "manual": true,
+      "zip_ok": true,
+      "delivery": {
+        "mode": "in_app_picker"
+      },
+      "instructions_md": "Use your own Steam copy of Void Stranger, Windows build 1.1.3 (Steam app 2121980, depot 2121981, manifest 6229122826867526209). Get the game's folder onto the device (or zip it), open the app, and tap IMPORT FOLDER (the folder that holds data.win) or IMPORT ZIP. The app copies the five files below and checks every copy. Nothing from the game is included in this app.",
+      "romm": false,
+      "pc_files": {
+        "build": "windows",
+        "include": [
+          "audiogroup1.dat"
+        ],
+        "required": [
+          "audiogroup1.dat"
+        ],
+        "root_marker": "data.win"
+      }
+    },
+    {
+      "id": "audiogroup2-dat",
+      "label": "Audio group 2 (audiogroup2.dat)",
+      "accepted": [
+        {
+          "sha1": "bd2d23a739d0f2583e24d391eef252a896f45c2a",
+          "label": "Void Stranger 1.1.3 (Steam depot 2121981, manifest 6229122826867526209)"
+        }
+      ],
+      "manual": true,
+      "zip_ok": true,
+      "delivery": {
+        "mode": "in_app_picker"
+      },
+      "instructions_md": "Use your own Steam copy of Void Stranger, Windows build 1.1.3 (Steam app 2121980, depot 2121981, manifest 6229122826867526209). Get the game's folder onto the device (or zip it), open the app, and tap IMPORT FOLDER (the folder that holds data.win) or IMPORT ZIP. The app copies the five files below and checks every copy. Nothing from the game is included in this app.",
+      "romm": false,
+      "pc_files": {
+        "build": "windows",
+        "include": [
+          "audiogroup2.dat"
+        ],
+        "required": [
+          "audiogroup2.dat"
+        ],
+        "root_marker": "data.win"
+      }
+    },
+    {
+      "id": "voidstranger-data-csv",
+      "label": "Game table (voidstranger_data.csv)",
+      "accepted": [
+        {
+          "sha1": "4d4e09a21508cf9ad2f1cf5a81158ab3f2432464",
+          "label": "Void Stranger 1.1.3 (Steam depot 2121981, manifest 6229122826867526209)"
+        }
+      ],
+      "manual": true,
+      "zip_ok": true,
+      "delivery": {
+        "mode": "in_app_picker"
+      },
+      "instructions_md": "Use your own Steam copy of Void Stranger, Windows build 1.1.3 (Steam app 2121980, depot 2121981, manifest 6229122826867526209). Get the game's folder onto the device (or zip it), open the app, and tap IMPORT FOLDER (the folder that holds data.win) or IMPORT ZIP. The app copies the five files below and checks every copy. Nothing from the game is included in this app.",
+      "romm": false,
+      "pc_files": {
+        "build": "windows",
+        "include": [
+          "voidstranger_data.csv"
+        ],
+        "required": [
+          "voidstranger_data.csv"
+        ],
+        "root_marker": "data.win"
+      }
+    },
+    {
+      "id": "options-ini",
+      "label": "Options file (options.ini)",
+      "accepted": [
+        {
+          "sha1": "95bbea5149c3fc2dd287aec499f1af4a5bb139d3",
+          "label": "Void Stranger 1.1.3 (Steam depot 2121981, manifest 6229122826867526209)"
+        }
+      ],
+      "manual": true,
+      "zip_ok": true,
+      "delivery": {
+        "mode": "in_app_picker"
+      },
+      "instructions_md": "Use your own Steam copy of Void Stranger, Windows build 1.1.3 (Steam app 2121980, depot 2121981, manifest 6229122826867526209). Get the game's folder onto the device (or zip it), open the app, and tap IMPORT FOLDER (the folder that holds data.win) or IMPORT ZIP. The app copies the five files below and checks every copy. Nothing from the game is included in this app.",
+      "romm": false,
+      "pc_files": {
+        "build": "windows",
+        "include": [
+          "options.ini"
+        ],
+        "required": [
+          "options.ini"
+        ],
+        "root_marker": "data.win"
+      }
+    }
+  ]
+}

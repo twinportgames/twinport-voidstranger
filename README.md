@@ -1,82 +1,59 @@
-# Twinport Void Stranger
+# Void Stranger for Android (Twinport)
 
-An Android app that plays **Void Stranger** (System Erasure) from **your own copy** of the game, using the [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner. Part of the Twinport series of Android ports. It runs on handhelds with a controller and, on dual-screen devices such as the Retroid Pocket Duo, shows a companion screen on the second display.
+An Android app that plays **Void Stranger** from **your own copy** of the game. It runs the game with the open-source [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner, with native gamepad support, and shows a companion screen (floor, notebook) on dual-screen handhelds such as the Retroid Pocket Duo. It is part of the Twinport series of Android ports.
 
-- Package `io.github.twinportgames.voidstranger`, arm64 only, Android 11 or newer (minSdk 30).
-- Licence: **AGPL-3.0** (see `LICENSE` and `NOTICE`). Butterscotch is AGPL-3.0, so this app is too, and the full source of every build is in this repository plus the patch series in `patches/butterscotch/`.
-- **No game data is included or published.** The app ships only code. You import the game from your own Steam install.
-- No network permission, ads, billing, analytics or updater.
+The app contains no game data. You import the game from your own Steam install, and it never leaves your device. The app has no network access, ads, billing, analytics or updater.
 
-## First run: importing your game
+*Void Stranger is a game by System Erasure. This project is not affiliated with or endorsed by them. Please buy the game.*
 
-1. Get the Windows Steam install of Void Stranger onto the device: the game's folder (or a zip of it) must be reachable from the Android file picker.
-2. Open the app and tap **IMPORT FOLDER** (the folder that contains `data.win`) or **IMPORT ZIP**.
-3. The app needs `data.win`, `audiogroup1.dat`, `audiogroup2.dat`, `voidstranger_data.csv` and `options.ini` (this is the pinned target build). Other files next to `data.win` are copied too; Windows programs (`.exe`, `.dll`) and the `steamapps` folder are skipped.
-4. **Every file is checked.** The source is hashed while it is read, the copy is flushed and renamed, then read back from disk and hashed again. A size or MD5 mismatch stops the import with a `COPY CORRUPT` message and deletes the bad file. The game cannot be started until all files are proven good, and each launch re-checks the sizes (**VERIFY FILES** re-checks the MD5 of everything).
-5. **Where the data goes:** the bulky data (about 310 MB) goes to the app's own folder on the **SD card** when one is present (`getExternalFilesDirs(null)`, second entry, removable, with enough free space), otherwise to internal storage. Saves, logs, notes and settings always stay internal.
+## What you need
 
-Saves live in the app's private storage. **EXPORT SAVES** writes them as one zip to a place you choose; **IMPORT SAVES** restores such a zip (the previous saves are kept as `saves.previous`). Both are in the launcher, and **SAVE EXPORT** is also in the in-game menu (ADR 0006).
+- **Your own copy of Void Stranger on Steam**, the Windows build, **version 1.1.3** (Steam app 2121980, depot 2121981, manifest 6229122826867526209). The app is built for exactly this version.
+- An **arm64 Android device**, Android 11 or newer.
+- Free space: about 310 MB for the game data (it goes to the SD card when there is one), plus the app.
+- A gamepad is recommended. The game was tested on a Retroid Pocket Duo.
 
-## Playing
+## Installing and importing the game
 
-- **Controller:** the pad is fed to the game as a real gamepad (`gamepad_*`), so Void Stranger shows its own controller prompts and uses its own gamepad bindings. The D-pad (hat axes), sticks and face buttons all work. At the title, hold A until the bar fills.
-- **Back button** (the Android Back button only) opens the in-app menu: Resume, Settings, Save export, Quit to launcher. Controller buttons, Select included, always go to the game (ADR 0015). Note that Void Stranger itself quits on Select, which now returns you to the launcher.
-- **Settings:** *Touch controls* Auto / On / Off decides whether the touch PAUSE button shows (Auto hides it once you use a controller and shows it again when you touch the screen). *FPS counter* shows the frame rate on the companion screen.
+1. Install the APK from the releases page.
+2. Get the game's folder from your PC onto the device (copy it, or zip it). The folder that holds `data.win` must be reachable from the Android file picker.
+3. Open the app and tap **IMPORT FOLDER** (pick the folder that contains `data.win`) or **IMPORT ZIP**.
+4. The app needs these five files: `data.win`, `audiogroup1.dat`, `audiogroup2.dat`, `voidstranger_data.csv` and `options.ini`. Other files next to `data.win` are copied too, except Windows programs (`.exe`, `.dll`) and the `steamapps` folder.
+5. Every copied file is verified: the copy is read back and checked against the source. If anything is wrong the import stops with a `COPY CORRUPT` message and removes the bad file. **VERIFY FILES** in the launcher checks everything again later.
+6. Tap **PLAY**. At the title screen, hold A until the bar fills.
 
-## Companion screen (v0.1)
+## Controls
 
-Drawn in the game's own black-and-white pixel style (ADR 0012), with an original 5x7 pixel font. On a second display it is a `Presentation` (ADR 0003); on a single screen it is a drawer opened with the NOTES tab.
+- **Gamepad:** the pad is passed to the game as a real gamepad, so Void Stranger shows its own controller prompts and uses its own bindings.
+- **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game. Void Stranger's own Quit on Select returns you to the launcher.
+- **Touch controls** (Settings): Auto, On or Off. A PAUSE button appears on screen; in Auto it hides itself once you use a controller.
 
-- **Notebook:** paged notebook shared with Sisyphus (pen, text, game snapshots, page flipping); a page is tagged with the floor only while the game shows one. Browse mode shows a large page preview with flip arrows and a + button; tapping the preview opens edit mode (WRITE, SHOT, DRAW, UNDO, DONE). The snapshot (SHOT) copies the game surface with `PixelCopy`. Synced from Sisyphus commit 6e7bcf4.
-- **Status strip:** floor number and locust count, small, at the top, shown only while one of the game's HUD objects (`obj_floor_hpn` to `obj_floor_hpn4`) exists, so nothing shows at the title, in menus or in cutscenes. Both are read from `obj_inventory.ds_player_info`, the grid the game's HUD object draws from (floor `[1,2]`, locusts `[1,1]`, shown only while the HUD flag `[0,1]` is set, two digits capped at 99). Nothing else is read, and nothing shows at the title or in menus.
-- **Palette:** the companion follows the palette chosen in the game (`global.palette_array`, read live through the runner): the darkest colour is the background, the lightest the ink, the third the borders.
-- **FPS counter** (toggle) and a touch **PAUSE** button (presses Start). There is no undo or restart button: Void Stranger has its own.
+## The companion screen
 
-Known limits: the floor and locust readouts follow the HUD's data, not every branch of the HUD's draw code (the HUD draws different layouts near some objects), and the touch controls cover only the PAUSE button, not a full on-screen pad. Old notes keep the ink colour they were saved with when the palette changes.
+On a device with a second display, the companion screen shows there; on a single screen it is a drawer opened from the NOTES tab. It is touch-only, so the controller always drives the game. It is drawn in the game's black-and-white pixel style and follows the palette you choose in the game.
 
-## Building
+- **Floor and locust count**, shown only while the game's own HUD shows them. Nothing the game would not show is ever shown.
+- **Notebook:** paged notes with typing, drawing, and screenshots of the game. Pages are tagged with the floor.
+- **FPS counter** and a **PAUSE** button (Start).
 
-Needs JDK 17, the Android SDK (platform 36, build-tools 36.0.0, CMake 3.22.1, **NDK 27.2.12479018**) and git.
+## Saves
 
-```
-scripts/fetch-butterscotch.sh        # clones Butterscotch at 9aa62ca and applies patches/butterscotch/*.patch into third_party/
-scripts/build.sh                     # ./gradlew test assembleDebug, through a space-free symlink
-```
+Saves, settings and notes live in the app's private storage, so uninstalling the app deletes them. **EXPORT SAVES** (in the launcher, or **SAVE EXPORT** in the in-game menu) writes them to a zip in a folder you choose. **IMPORT SAVES** restores such a zip; the previous saves are kept as `saves.previous`.
 
-`scripts/build.sh` writes `local.properties` and expects the toolchains under `$TWINPORT_TOOLCHAINS` (a folder holding `jdk17/` and `android-sdk-v1/`). Elsewhere, set `JAVA_HOME`, `sdk.dir` in `local.properties`, and run `./gradlew test assembleDebug` from a path without spaces. The first native build is slow (many minutes). The APK is `app/build/outputs/apk/debug/app-debug.apk`.
+## Known limits
 
-Layout: `engine/` (Butterscotch native build, JNI class, EGL and render thread, gamepad router), `core/` (shared pieces copied from twinport-sisyphus, see `CORE-COPY.md`), `app/` (launcher, import and verification, saves, game activity, companion screen).
+- The floor and locust readouts follow the HUD's data, not every case of the HUD's drawing.
+- The touch controls cover only the PAUSE button, not a full on-screen pad.
+- Only version 1.1.3 of the game is supported.
 
-## Debug-build helper
+## Credits
 
-A debuggable build accepts `adb shell am start -n io.github.twinportgames.voidstranger/.LauncherActivity --es import_dir <folder>` to run the same import (copy, verify, storage choice) from a staged folder without the picker. `--ez autoplay true` presses Play. Release builds ignore both.
+- **Void Stranger** by System Erasure (not included).
+- **Butterscotch** by the Butterscotch authors, the GameMaker runner this app is built on (AGPL-3.0). Our patches to it are in `patches/butterscotch/`.
+- Twinport: the app, the launcher, the import and save tools, the companion screen and the pixel font (original work).
 
-## Device test (Retroid Pocket Duo, 2026-12-19)
+## Licence and source
 
-Checked on the device: SD-card import of the user's own files (294 MB, size and MD5), launch to the game, controller prompts, the companion on display 2 (floor 8 and 4 locusts matched the HUD), the companion following the game's palette (gray to red), the Back menu, Quit to launcher, the game's own Quit Game, and Play again afterwards. User feedback: "Void Stranger seems to work perfectly fine so far".
+The app is licensed under the **GNU Affero General Public License, version 3** (see `LICENSE`), because Butterscotch is. The complete corresponding source is this repository plus the Butterscotch commit named in `NOTICE`; `scripts/fetch-butterscotch.sh` fetches that commit and applies `patches/butterscotch/`. See `NOTICE` for the third-party components.
 
-Two bugs found and fixed on the way: the game's **Quit Game** did nothing (Butterscotch `script_execute` read a script asset index as a function index; patch 0008), and a controller button release that arrived after the game closed pressed Play in the launcher again.
-
-## Still to check by hand
-
-- **Notebook per floor:** make a page on one floor (+PAGE, draw), walk to another floor, add a page: each page should show its own floor tag. Flip with the arrows (or L1/R1 after touching the notebook).
-- **Floor and locusts:** they should appear only while the game's HUD shows them, and disappear at the title and in menus. Collect or spend a locust and watch the number follow the HUD.
-- **Palette:** change it in the game (Settings, Graphics, Palette: hold A on the row, then left/right); the companion colours follow within a second.
-- **Back button menu:** opens, Resume works, Settings toggles touch controls and FPS, only Quit to launcher leaves.
-- **Save export:** Back menu, SAVE EXPORT, pick a folder; then the launcher's IMPORT SAVES restores it.
-- **Quit then replay:** Quit to launcher (and the game's own Quit Game), then Play again; the game should start normally.
-
-## Test state backups
-
-Test saves and settings were copied off the device with `run-as`, then cleared (imported game files kept), so the game starts fresh. Local only, not in the repo:
-
-- this app: `work/save-backups/io.github.twinportgames.voidstranger/20261219-015104` (`app-state.tar`: saves, settings)
-- stock Butterscotch app, Void Stranger save only: `work/save-backups/net.perfectdreams.butterscotch/20261219-015111` (`voidstranger-saves.tar`). Its other library entries were not touched.
-
-## Steps for the user: notebook and HUD strip (nothing to inject, please do by hand)
-
-1. Play, and reach any floor. The strip at the top of display 2 should say FLOOR n (and LOCUSTS nn when the game's HUD shows locusts). Open the game's pause menu or go back to the title: the strip should go blank, as the HUD does.
-2. Tap + on the notebook to add a page: it is tagged with the floor. Tap the page preview to edit: WRITE (type a note), SHOT (copies the game screen), DRAW (pen, eraser, colours), DONE. Flip pages with the arrows or by swiping the preview.
-3. Walk to another floor and add a page: a different floor tag. Long-press the preview for DELETE PAGE and MOVE EARLIER/LATER.
-4. The companion is touch-only (ADR 0015): the controller, L1/R1 and Select all go to the game; the companion window never takes key focus (except while a note is being typed, for the soft keyboard). Check no game button sticks after touching the companion.
-5. Another app (`rip.moth.cocoonshell`, an external-display activity) was drawing on display 2 during the last test and covered the companion; close it first if display 2 shows coloured squares.
+Building from source and development notes: `docs/DEVELOPMENT.md`. Release steps for maintainers: `RELEASING.md`.
