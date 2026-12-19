@@ -18,6 +18,8 @@ data class RunnerSnapshot(
     val probeValues: DoubleArray = DoubleArray(0),
     /** global.palette_array: 4 colours x (r, g, b) in 0..1 (the current palette of the game), or NaNs before it is set. */
     val palette: DoubleArray = DoubleArray(12) { Double.NaN },
+    /** Live instance counts of [RunnerHost]'s presence objects, in order. */
+    val presence: IntArray = IntArray(0),
 )
 
 /**
@@ -32,6 +34,7 @@ class RunnerHost(
     private val savesPath: String,
     private val logPath: String,
     private val probes: List<GridProbe> = emptyList(),
+    private val presenceObjects: List<String> = emptyList(),
     private val listener: Listener,
 ) : GamepadSink {
     interface Listener {
@@ -151,6 +154,7 @@ class RunnerHost(
                                 fps, ButterscotchNative.getCurrentRoomIndex(),
                                 DoubleArray(probes.size) { i -> probes[i].let { ButterscotchNative.peekObjectGridCell(it.objectName, it.variableName, it.x, it.y) } },
                                 DoubleArray(12) { ButterscotchNative.peekGlobalArrayReal("palette_array", it) },
+                                IntArray(presenceObjects.size) { ButterscotchNative.countObjectInstances(presenceObjects[it]) },
                             )
                         }
                         val hz = ButterscotchNative.getTargetFrameHz().toLong()

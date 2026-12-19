@@ -46,7 +46,9 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         override fun pageTag(): String? = if (floor >= 0) "FLOOR $floor" else null
         override fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) = host.captureTopScreen(onResult)
     }
-    private val notebook = NotebookView(context, hooks)
+    /** The root of the companion screen: the notebook adds its edit layer here so it covers the whole screen. */
+    private val root = android.widget.FrameLayout(context)
+    private val notebook = NotebookView(context, hooks, overlayHost = { root })
     private val floorLabel = PixelLabel(context, { if (floor >= 0) "FLOOR $floor" else "" }, 1)
     private var locust: String? = null
     private val locustLabel = PixelLabel(context, { "LOCUSTS ${locust ?: ""}" }, 1)
@@ -87,11 +89,12 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             setPadding(pad, pad, pad, pad)
             addView(status, LinearLayout.LayoutParams(-1, (30 * density).toInt()))
             addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad / 2; bottomMargin = pad / 2 })
-            addView(notebook, if (host.wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(-1, (420 * density).toInt()))
+            addView(notebook, if (host.wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(-1, (440 * density).toInt()))
             addView(bar2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad / 2; bottomMargin = pad / 2 })
             addView(row2, LinearLayout.LayoutParams(-1, -2))
         }
-        view = if (host.wide) col else android.widget.ScrollView(context).also { it.addView(col) }
+        root.addView(if (host.wide) col else android.widget.ScrollView(context).also { it.addView(col) }, android.widget.FrameLayout.LayoutParams(-1, -1))
+        view = root
         view.setBackgroundColor(style.bg)
         skins += listOf<(PixelStyle) -> Unit>(
             floorLabel::applyStyle, locustLabel::applyStyle, fpsLabel::applyStyle, pauseButton::applyStyle,
@@ -109,8 +112,10 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             paletteKey = paletteNow
             PixelStyle.fromPalette(s.palette, density)?.let { st -> style = st; skins.forEach { it(st) }; onStyleChanged?.invoke(st) }
         }
-        locust = VsProbes.locustText(s.probeValues)
-        val raw = s.probeValues.getOrNull(VsProbes.FLOOR) ?: Double.NaN
+        // Nothing is shown unless the game's own HUD exists right now (ADR 0012): not at the title, in menus or in cutscenes.
+        val hud = VsProbes.hudVisible(s.presence)
+        locust = if (hud) VsProbes.locustText(s.probeValues) else null
+        val raw = if (hud) s.probeValues.getOrNull(VsProbes.FLOOR) ?: Double.NaN else Double.NaN
         val newFloor = if (raw.isNaN() || raw < 0) -1 else raw.toInt()
         floor = newFloor
         fps = s.fps
@@ -120,6 +125,9 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private fun refreshText() { locustLabel.visibility = if (locust != null) View.VISIBLE else View.GONE; locustLabel.update(); floorLabel.update(); fpsLabel.update(); fpsButton.update() }
 
     fun setTouchButtonsVisible(visible: Boolean) { pauseButton.visibility = if (visible) View.VISIBLE else View.INVISIBLE }
+
+    /** True while the notebook text field is open: soft-keyboard keys must not reach the game. */
+    val isTextEditing: Boolean get() = notebook.isTextEditing
 
     fun save() = notebook.save()
     fun close() = notebook.close()

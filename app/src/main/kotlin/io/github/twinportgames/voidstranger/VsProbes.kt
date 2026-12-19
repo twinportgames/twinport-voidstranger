@@ -15,6 +15,11 @@ object VsProbes {
         GridProbe("obj_inventory", "ds_player_info", 0, 1),
         GridProbe("obj_inventory", "ds_player_info", 1, 1),
     )
+    /** The HUD objects (one per area style). The game draws floor and locusts only while one of them exists. */
+    val HUD_OBJECTS = listOf("obj_floor_hpn", "obj_floor_hpn2", "obj_floor_hpn3", "obj_floor_hpn4")
+
+    fun hudVisible(presence: IntArray): Boolean = presence.any { it > 0 }
+
     const val FLOOR = 0
     const val LOCUST_FLAG = 1
     const val LOCUST_COUNT = 2

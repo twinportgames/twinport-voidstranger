@@ -109,7 +109,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         val r = RunnerHost(
             File(manifest.dir, "data.win").path, paths.activeSlotDir.path, paths.logFile.path,
             // The HUD's own floor and locust numbers (see VsProbes).
-            VsProbes.ALL, this,
+            VsProbes.ALL, VsProbes.HUD_OBJECTS, this,
         )
         runner = r
         router = GamepadRouter(r)
@@ -166,7 +166,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         drawerHost?.removeAllViews()
         if (display != null) {
             drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-            presentation = CompanionPresentation(this, display, { dispatchKeyEvent(it) }, { dispatchGenericMotionEvent(it) }, { onTouched() }).also {
+            presentation = CompanionPresentation(this, display, { companion?.isTextEditing != true && dispatchKeyEvent(it) }, { dispatchGenericMotionEvent(it) }, { onTouched() }).also {
                 val c = VsCompanion(it.context, host(true)); companion = c
                 it.setContentView(c.view); it.show()
             }

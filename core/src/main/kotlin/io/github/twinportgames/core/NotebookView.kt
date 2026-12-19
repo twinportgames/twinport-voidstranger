@@ -18,6 +18,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -31,14 +32,24 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The paged notebook: many pages per game, each layering a top-screen snapshot, freehand ink and
- * text notes, in the game's palette and pixel style (ADR 0012). Autosaves to [NotebookHooks.dir].
+ * The paged notebook, in two modes (ADR 0012 style: the game's palette and pixel look).
  *
- * Flipping: on-screen arrows, a swipe on the page label or with the HAND tool, and gamepad L1/R1
- * through [onKey], but only while the notebook has focus (touched, or the drawer is open).
+ * Browse (default): a large preview of the current page, flip arrows, "+" and the page indicator.
+ * Tap the preview to edit, swipe it to flip, long-press it for delete and move.
+ * Edit: a full-screen layer over the companion screen with Write, Screenshot, Draw, Undo and Done.
+ *
+ * Gamepad L1/R1 flip pages in browse mode through [onKey], only while the notebook has focus
+ * (touched, or the drawer is open), so the game keeps those buttons otherwise.
+ * Autosaves to [NotebookHooks.dir].
  */
-class NotebookView(context: Context, private val hooks: NotebookHooks, private val canvasHeightPx: Int? = null) : LinearLayout(context) {
-    enum class Tool { PEN, ERASE, TEXT, HAND }
+class NotebookView(
+    context: Context,
+    private val hooks: NotebookHooks,
+    private val canvasHeightPx: Int? = null,
+    /** The view the edit layer covers. Null means this view itself. */
+    private val overlayHost: () -> ViewGroup? = { null },
+) : FrameLayout(context) {
+    enum class Tool { PEN, ERASE, TEXT }
 
     private val d = resources.displayMetrics.density
     private val handler = Handler(Looper.getMainLooper())
@@ -60,13 +71,21 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
 
     private val buttons = mutableListOf<PixelButton>()
     private val pageLabel: TextView
-    private val canvas: PageCanvas
-    private val edit: EditText
-    private val swatches: SwatchStrip
-    private val toolButtons = mutableMapOf<Tool, PixelButton>()
-    private val frame: FrameLayout
+    private val preview: PageCanvas
+    private val pageMenu: LinearLayout
+    private val swatches = mutableListOf<SwatchStrip>()
+    private val drawTool: PixelButton
+    private val writeTool: PixelButton
+    private val sizeButtons = mutableListOf<PixelButton>()
+    private val eraserButton: PixelButton
 
-    // text editing state
+    // edit layer
+    private var editorRoot: LinearLayout? = null
+    private var editorCanvas: PageCanvas? = null
+    private var editorFrame: FrameLayout? = null
+    private var popover: LinearLayout? = null
+    private var edit: EditText? = null
+    private var editorOpen = false
     private var editActive = false
     private var editNote: TextNote? = null
     private var editX = 0f
@@ -74,81 +93,63 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
 
     val isTextEditing get() = editActive
     val focused get() = padFocus || drawerOpen
+    val isEditing get() = editorOpen
 
     private val saveRun = Runnable { save() }
     private val clearStatus = Runnable { status = null; refreshHeader() }
     private val disarm = Runnable { deleteArmed = false; buttons.forEach { it.invalidate() } }
 
-    init {
-        orientation = VERTICAL
+    private fun button(label: () -> String, size: Float = 22f, filled: Boolean = false, tap: () -> Unit) =
+        PixelButton(context, label, tap).also { it.filled = filled; it.textSizePx = size * d; it.applyStyle(style); buttons += it }
+
+    private fun row(heightDp: Int, vararg v: View, weights: FloatArray? = null) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
         val m = (4 * d).toInt()
-        val rowH = (52 * d).toInt()
+        v.forEachIndexed { i, x -> addView(x, LinearLayout.LayoutParams(0, -1, weights?.get(i) ?: 1f).apply { setMargins(m, m, m, m) }) }
+        layoutParams = LinearLayout.LayoutParams(-1, (heightDp * d).toInt())
+    }
 
-        fun button(label: () -> String, size: Float = 16f, filled: Boolean = false, tap: () -> Unit) =
-            PixelButton(context, label, tap).also { it.filled = filled; it.textSizePx = size * d; buttons += it }
-
-        fun row(vararg v: View, weights: FloatArray? = null) = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            v.forEachIndexed { i, x -> addView(x, LayoutParams(0, LayoutParams.MATCH_PARENT, weights?.get(i) ?: 1f).apply { setMargins(m, m, m, m) }) }
-        }
-
-        // header: < label >
-        val prev = button({ "◀" }, 24f, true) { flip(-1) }
-        val next = button({ "▶" }, 24f, true) { flip(1) }
+    init {
+        // Browse layout: preview, then one row.
+        val browse = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        preview = PageCanvas(context, editor = false)
+        browse.addView(preview, if (canvasHeightPx != null) LinearLayout.LayoutParams(-1, canvasHeightPx) else LinearLayout.LayoutParams(-1, 0, 1f))
+        val prev = button({ "\u25C0" }, 30f, true) { flip(-1) }
+        val next = button({ "\u25B6" }, 30f, true) { flip(1) }
+        val add = button({ "+" }, 34f, true) { addPageNow() }
         pageLabel = TextView(context).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 16f; gravity = Gravity.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 17f; gravity = Gravity.CENTER
             paint.isAntiAlias = false
-            var downX = 0f
-            setOnTouchListener { _, e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = e.x; true }
-                    MotionEvent.ACTION_UP -> { val dx = e.x - downX; if (abs(dx) > 40 * d) flip(if (dx < 0) 1 else -1); true }
-                    else -> true
-                }
-            }
         }
-        addView(row(prev, pageLabel, next, weights = floatArrayOf(1f, 3f, 1f)), LayoutParams(-1, (60 * d).toInt()))
+        browse.addView(row(76, prev, pageLabel, next, add, weights = floatArrayOf(1.1f, 2.2f, 1.1f, 1.1f)))
+        addView(browse, LayoutParams(-1, if (canvasHeightPx != null) -2 else -1))
 
-        canvas = PageCanvas(context)
-        edit = EditText(context).apply {
-            visibility = GONE
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            setSingleLine(true)
-            minWidth = (140 * d).toInt()
-            setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { commitEdit(); true } else false }
-            setOnFocusChangeListener { _, has -> if (!has) commitEdit() }
+        // Page menu (long-press on the preview): delete and move.
+        val del = button({ if (deleteArmed) "SURE?" else "DELETE PAGE" }, 20f) { deletePage() }
+        val left = button({ "MOVE EARLIER" }, 20f) { movePage(-1) }
+        val right = button({ "MOVE LATER" }, 20f) { movePage(1) }
+        val close = button({ "CLOSE" }, 20f, true) { hidePageMenu() }
+        pageMenu = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; visibility = GONE
+            val m = (6 * d).toInt()
+            for (b in listOf(del, left, right, close)) addView(b, LinearLayout.LayoutParams(-1, (68 * d).toInt()).apply { setMargins(m, m, m, m) })
+            isClickable = true
         }
-        frame = FrameLayout(context).apply {
-            addView(canvas, FrameLayout.LayoutParams(-1, -1))
-            addView(edit, FrameLayout.LayoutParams(-2, -2))
-        }
-        addView(frame, if (canvasHeightPx != null) LayoutParams(-1, canvasHeightPx) else LayoutParams(-1, 0, 1f))
+        addView(pageMenu, LayoutParams((300 * d).toInt(), -2, Gravity.CENTER))
 
-        val add = button({ "+PAGE" }) { addPageNow() }
-        val del = button({ if (deleteArmed) "SURE?" else "DELETE" }) { deletePage() }
-        val left = button({ "<MOVE" }) { movePage(-1) }
-        val right = button({ "MOVE>" }) { movePage(1) }
-        addView(row(add, del, left, right), LayoutParams(-1, rowH))
-
-        val snapBtn = button({ "SNAP" }, filled = true) { snapshot() }
-        for ((t, label) in listOf(Tool.PEN to "PEN", Tool.ERASE to "ERASE", Tool.TEXT to "TEXT", Tool.HAND to "HAND")) {
-            toolButtons[t] = button({ label }) { setTool(t) }
-        }
-        addView(row(snapBtn, toolButtons[Tool.PEN]!!, toolButtons[Tool.ERASE]!!, toolButtons[Tool.TEXT]!!, toolButtons[Tool.HAND]!!), LayoutParams(-1, rowH))
-
-        swatches = SwatchStrip(context)
-        val size = button({ "SIZE ${sizeIdx + 1}" }) { sizeIdx = (sizeIdx + 1) % SIZES.size; buttons.forEach { it.invalidate() } }
-        val undo = button({ "UNDO" }) { notebook.current?.let { if (it.undo()) { canvas.rebuild(); changed() } } }
-        val redo = button({ "REDO" }) { notebook.current?.let { if (it.redo()) { canvas.rebuild(); changed() } } }
-        addView(row(swatches, size, undo, redo, weights = floatArrayOf(2.4f, 1f, 1f, 1f)), LayoutParams(-1, rowH))
+        // Editor toolbar buttons are created now so they can be restyled with the rest.
+        writeTool = button({ "WRITE" }) { setTool(Tool.TEXT) }
+        drawTool = button({ "DRAW" }) { if (tool != Tool.TEXT) togglePopover() else setTool(if (eraserOn) Tool.ERASE else Tool.PEN) }
+        eraserButton = button({ "ERASER" }, 18f) { eraserOn = !eraserOn; setTool(if (eraserOn) Tool.ERASE else Tool.PEN) }
+        for (i in 0..2) sizeButtons += button({ listOf("S", "M", "L")[i] }, 22f) { sizeIdx = i; refreshTools() }
 
         applyStyle(style, palette)
         loadLayers()
         refreshHeader()
         refreshTools()
     }
+
+    private var eraserOn = false
 
     // --- style ---
 
@@ -158,19 +159,26 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
         colorIdx = colorIdx.coerceIn(0, palette.size - 1)
         buttons.forEach { it.applyStyle(s) }
         pageLabel.setTextColor(s.fg)
-        edit.setTextColor(palette[colorIdx])
-        edit.background = GradientDrawable().apply { setColor(s.bg); setStroke(max(2, s.unit / 2), s.fg) }
-        edit.setPadding(s.unit, s.unit, s.unit, s.unit)
-        swatches.invalidate()
-        canvas.invalidate()
+        pageMenu.setBackgroundColor(s.bg)
+        edit?.let { styleEdit(it) }
+        editorRoot?.setBackgroundColor(s.bg)
+        popover?.setBackgroundColor(s.bg)
+        swatches.forEach { it.invalidate() }
+        preview.invalidate(); editorCanvas?.invalidate()
+    }
+
+    private fun styleEdit(e: EditText) {
+        e.setTextColor(palette[colorIdx])
+        e.background = GradientDrawable().apply { setColor(style.bg); setStroke(max(2, style.unit / 2), style.fg) }
+        e.setPadding(style.unit, style.unit, style.unit, style.unit)
     }
 
     // --- focus and keys ---
 
-    /** Gamepad L1/R1 flip pages, but only while the notebook has focus, so the game keeps those buttons otherwise. */
+    /** Gamepad L1/R1 flip pages in browse mode, but only while the notebook has focus. */
     fun onKey(e: KeyEvent): Boolean {
         val dir = when (e.keyCode) { KeyEvent.KEYCODE_BUTTON_L1 -> -1; KeyEvent.KEYCODE_BUTTON_R1 -> 1; else -> return false }
-        if (!focused) return false
+        if (!focused || editorOpen) return false
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) flip(dir)
         return true
     }
@@ -187,28 +195,34 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
 
     // --- pages ---
 
-    private fun ensurePage(): NotebookPage = notebook.current ?: notebook.addPage(hooks.pageTag()).also { loadLayers(); canvas.rebuild(); changed() }
+    private fun canvases() = listOfNotNull(preview, editorCanvas)
+
+    private fun rebuildAll() { canvases().forEach { it.rebuild() } }
+
+    private fun ensurePage(): NotebookPage = notebook.current ?: notebook.addPage(hooks.pageTag()).also { loadLayers(); rebuildAll(); changed() }
 
     private fun addPageNow() {
-        commitEdit()
         notebook.addPage(hooks.pageTag())
-        loadLayers(); canvas.rebuild(); changed()
+        loadLayers(); rebuildAll(); changed()
     }
 
     private fun deletePage() {
         if (notebook.current == null) return
         if (!deleteArmed) { deleteArmed = true; buttons.forEach { it.invalidate() }; handler.removeCallbacks(disarm); handler.postDelayed(disarm, 3000); return }
         handler.removeCallbacks(disarm); deleteArmed = false
-        commitEdit()
         notebook.deleteCurrent()
-        loadLayers(); canvas.rebuild(); changed()
+        loadLayers(); rebuildAll(); changed()
+        hidePageMenu()
     }
 
-    private fun movePage(delta: Int) { commitEdit(); if (notebook.moveCurrent(delta)) changed() }
+    private fun movePage(delta: Int) { if (notebook.moveCurrent(delta)) changed() }
+
+    private fun showPageMenu() { if (notebook.current != null) pageMenu.visibility = VISIBLE }
+
+    private fun hidePageMenu() { pageMenu.visibility = GONE; deleteArmed = false; buttons.forEach { it.invalidate() } }
 
     fun flip(delta: Int) {
-        commitEdit()
-        if (notebook.flip(delta)) { loadLayers(); canvas.rebuild(); changed() }
+        if (notebook.flip(delta)) { loadLayers(); rebuildAll(); changed() }
     }
 
     private fun loadLayers() {
@@ -225,71 +239,156 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
         hooks.captureTopScreen { raw ->
             if (closed) return@captureTopScreen
             if (raw == null) { flash("SNAP FAILED"); return@captureTopScreen }
-            val w = canvas.pageWidth().coerceIn(640, 1280)
+            val w = (editorCanvas ?: preview).pageWidth().coerceIn(640, 1280)
             val h = w * 3 / 4
             val k = min(w.toFloat() / raw.width, h.toFloat() / raw.height)
             val scaled = Bitmap.createScaledBitmap(raw, max(1, (raw.width * k).toInt()), max(1, (raw.height * k).toInt()), false)
             if (scaled !== raw) raw.recycle()
             page.hasSnapshot = true
             io.execute { try { File(hooks.dir, page.snapshotFile).also { hooks.dir.mkdirs() }.outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) {} }
-            if (notebook.current === page) { snap = scaled; canvas.invalidate() }
+            if (notebook.current === page) snap = scaled
             flash("SNAPPED")
             changed()
         }
     }
 
+    // --- edit mode ---
+
+    private fun enterEdit() {
+        if (editorOpen) return
+        ensurePage()
+        hidePageMenu()
+        val host = overlayHost() ?: this
+        val root = editorRoot ?: buildEditor().also { editorRoot = it }
+        host.addView(root, ViewGroup.LayoutParams(-1, -1))
+        editorOpen = true
+        editorCanvas?.rebuild()
+        refreshTools()
+    }
+
+    private fun exitEdit() {
+        commitEdit()
+        popover?.visibility = GONE
+        (editorRoot?.parent as? ViewGroup)?.removeView(editorRoot)
+        editorOpen = false
+        preview.rebuild()
+        changed()
+    }
+
+    private fun buildEditor(): LinearLayout {
+        val root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isClickable = true; setBackgroundColor(style.bg) }
+        val snapBtn = button({ "SHOT" }, filled = false) { snapshot() }
+        val undo = button({ "UNDO" }) { notebook.current?.let { if (it.undo()) { rebuildAll(); changed() } } }
+        val redo = button({ "REDO" }, 18f) { notebook.current?.let { if (it.redo()) { rebuildAll(); changed() } } }
+        val done = button({ "DONE" }, filled = true) { exitEdit() }
+        root.addView(row(76, writeTool, snapBtn, drawTool, undo, done, weights = floatArrayOf(1f, 1.2f, 1f, 1f, 1f)))
+
+        val canvas = PageCanvas(context, editor = true).also { editorCanvas = it }
+        val e = EditText(context).apply {
+            visibility = GONE
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+            setSingleLine(true)
+            minWidth = (160 * d).toInt()
+            setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { commitEdit(); true } else false }
+            setOnFocusChangeListener { _, has -> if (!has) commitEdit() }
+        }.also { edit = it; styleEdit(it) }
+
+        // Draw popover: pen size, eraser, redo, colours.
+        val strip = SwatchStrip(context).also { swatches += it }
+        val pop = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; visibility = GONE; isClickable = true
+            setBackgroundColor(style.bg)
+            setPadding(style.unit, style.unit, style.unit, style.unit)
+            addView(row(64, sizeButtons[0], sizeButtons[1], sizeButtons[2], eraserButton, redo, weights = floatArrayOf(1f, 1f, 1f, 2f, 1.6f)))
+            addView(strip, LinearLayout.LayoutParams(-1, (56 * d).toInt()).apply { setMargins((4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt(), (4 * d).toInt()) })
+        }.also { popover = it }
+
+        val frame = FrameLayout(context).apply {
+            addView(canvas, FrameLayout.LayoutParams(-1, -1))
+            addView(pop, FrameLayout.LayoutParams((460 * d).toInt(), -2, Gravity.TOP or Gravity.START).apply { setMargins((12 * d).toInt(), (12 * d).toInt(), 0, 0) })
+            addView(e, FrameLayout.LayoutParams(-2, -2))
+        }.also { editorFrame = it }
+        root.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
+        return root
+    }
+
+    private fun togglePopover() {
+        val p = popover ?: return
+        p.visibility = if (p.visibility == VISIBLE) GONE else VISIBLE
+        refreshTools()
+    }
+
     // --- tools ---
 
-    private fun setTool(t: Tool) { commitEdit(); tool = t; refreshTools() }
+    private fun setTool(t: Tool) {
+        commitEdit()
+        tool = t
+        if (t != Tool.TEXT) eraserOn = t == Tool.ERASE
+        if (t == Tool.TEXT) popover?.visibility = GONE else if (t == Tool.PEN || t == Tool.ERASE) popover?.visibility = VISIBLE
+        refreshTools()
+    }
 
-    private fun refreshTools() { toolButtons.forEach { (k, b) -> b.filled = k == tool; b.invalidate() } }
+    private fun refreshTools() {
+        writeTool.filled = tool == Tool.TEXT
+        drawTool.filled = tool != Tool.TEXT
+        eraserButton.filled = tool == Tool.ERASE
+        sizeButtons.forEachIndexed { i, b -> b.filled = i == sizeIdx }
+        buttons.forEach { it.invalidate() }
+    }
 
     private fun flash(msg: String) { status = msg; refreshHeader(); handler.removeCallbacks(clearStatus); handler.postDelayed(clearStatus, 1500) }
 
     private fun refreshHeader() {
         val p = notebook.current
         val head = if (p == null) "NO PAGES" else notebook.indicator
-        val line2 = status ?: if (p == null) "TAP +PAGE" else (p.tag ?: "")
-        pageLabel.text = head + (if (focused) "  L1 R1" else "") + "\n" + line2
+        val line2 = status ?: if (p == null) "TAP +" else (p.tag ?: "")
+        pageLabel.text = head + "\n" + line2 + (if (focused) "  L1 R1" else "")
     }
 
     private fun changed() {
-        canvas.invalidate(); refreshHeader()
+        preview.invalidate(); editorCanvas?.invalidate(); refreshHeader()
         handler.removeCallbacks(saveRun); handler.postDelayed(saveRun, 600)
     }
 
     // --- text editing ---
 
     private fun beginEdit(note: TextNote?, nx: Float, ny: Float) {
+        val e = edit ?: return
+        val c = editorCanvas ?: return
         commitEdit()
         editActive = true; editNote = note; editX = note?.x ?: nx; editY = note?.y ?: ny
-        val r = canvas.pageRect()
-        edit.setText(note?.text ?: "")
-        edit.setTextColor(note?.color ?: palette[colorIdx])
-        edit.textSize = canvas.textSizePx() / d * 0.9f
-        val lp = edit.layoutParams as FrameLayout.LayoutParams
+        val r = c.pageRect()
+        e.setText(note?.text ?: "")
+        e.setTextColor(note?.color ?: palette[colorIdx])
+        e.textSize = c.textSizePx() / d * 0.9f
+        val lp = e.layoutParams as FrameLayout.LayoutParams
         lp.gravity = Gravity.TOP or Gravity.START
         lp.leftMargin = (r.left + editX * r.width()).toInt().coerceAtLeast(0)
         lp.topMargin = (r.top + editY * r.height()).toInt().coerceAtLeast(0)
-        edit.layoutParams = lp
-        edit.visibility = VISIBLE
-        edit.requestFocus()
-        edit.setSelection(edit.text.length)
-        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
-        canvas.invalidate()
+        e.layoutParams = lp
+        e.visibility = VISIBLE
+        e.requestFocus()
+        e.setSelection(e.text.length)
+        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(e, InputMethodManager.SHOW_IMPLICIT)
+        c.invalidate()
     }
 
     private fun commitEdit() {
+        val e = edit ?: return
         if (!editActive) return
         editActive = false
-        val txt = edit.text.toString().trim()
+        val txt = e.text.toString().trim()
         val note = editNote
-        edit.visibility = GONE
-        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(edit.windowToken, 0)
+        e.visibility = GONE
+        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(e.windowToken, 0)
         val page = notebook.current
         if (page != null) {
             if (note != null) { if (txt.isEmpty()) page.texts.remove(note) else note.text = txt }
             else if (txt.isNotEmpty()) page.texts.add(TextNote(editX, editY, txt, palette[colorIdx]))
+            // keep the note inside the page: about 0.032 of the page width per character
+            (note ?: page.texts.lastOrNull())?.let { it.x = it.x.coerceAtMost((1f - it.text.length * 0.032f - 0.02f).coerceAtLeast(0f)) }
         }
         editNote = null
         changed()
@@ -313,13 +412,16 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
         save()
         closed = true
         handler.removeCallbacksAndMessages(null)
+        (editorRoot?.parent as? ViewGroup)?.removeView(editorRoot)
         io.shutdown()
     }
 
     // --- views ---
 
     /** The page: snapshot, legacy ink, vector ink, then text notes, in a 4:3 box. */
-    private inner class PageCanvas(context: Context) : View(context) {
+    private inner class PageCanvas(context: Context, private val editor: Boolean) : View(context) {
+        private var longPressed = false
+        private val longPress = Runnable { longPressed = true; showPageMenu() }
         private val fill = Paint(0)
         private val inkPaint = Paint().apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; isAntiAlias = false }
         private val textPaint = Paint().apply { typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); isAntiAlias = false }
@@ -409,22 +511,36 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
             c.drawRect(r.left - t, r.top, r.left, r.bottom, fill); c.drawRect(r.right, r.top, r.right + t, r.bottom, fill)
             if (notebook.current == null) {
                 textPaint.color = style.fg; textPaint.textSize = 18f * d
-                val s = "NO PAGES"
+                val s = if (editor) "" else "TAP + TO ADD A PAGE"
                 c.drawText(s, r.centerX() - textPaint.measureText(s) / 2, r.centerY(), textPaint)
             }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             parent?.requestDisallowInterceptTouchEvent(true)
+            if (!editor) { browseTouch(e); return true }
             when (tool) {
                 Tool.PEN, Tool.ERASE -> ink(e)
                 Tool.TEXT -> text(e)
-                Tool.HAND -> when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> downX = e.x
-                    MotionEvent.ACTION_UP -> { val dx = e.x - downX; if (abs(dx) > width * 0.15f) flip(if (dx < 0) 1 else -1) }
-                }
             }
             return true
+        }
+
+        /** Browse mode: tap opens the editor, a horizontal swipe flips, a long press opens the page menu. */
+        private fun browseTouch(e: MotionEvent) {
+            val slop = 12 * d
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; moved = false; longPressed = false; handler.postDelayed(longPress, 650) }
+                MotionEvent.ACTION_MOVE -> if (abs(e.x - downX) > slop || abs(e.y - downY) > slop) { moved = true; handler.removeCallbacks(longPress) }
+                MotionEvent.ACTION_CANCEL -> handler.removeCallbacks(longPress)
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPress)
+                    if (longPressed) return
+                    val dx = e.x - downX
+                    if (abs(dx) > width * 0.15f && abs(dx) > abs(e.y - downY)) flip(if (dx < 0) 1 else -1)
+                    else if (!moved) enterEdit()
+                }
+            }
         }
 
         private fun norm(x: Float, y: Float, r: RectF) = floatArrayOf(((x - r.left) / r.width()).coerceIn(0f, 1f), ((y - r.top) / r.height()).coerceIn(0f, 1f))
@@ -506,7 +622,7 @@ class NotebookView(context: Context, private val hooks: NotebookHooks, private v
         override fun onTouchEvent(e: MotionEvent): Boolean {
             if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE) {
                 colorIdx = (e.x / width * palette.size).toInt().coerceIn(0, palette.size - 1)
-                edit.setTextColor(palette[colorIdx])
+                edit?.setTextColor(palette[colorIdx])
                 invalidate()
             }
             return true

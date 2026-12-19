@@ -281,3 +281,11 @@ class VsProbesTest {
         assertEquals("00", VsProbes.locustText(doubleArrayOf(3.0, 1.0, -2.0)))
     }
 }
+
+class HudVisibilityTest {
+    @Test fun hudIsVisibleOnlyWhileAHudObjectExists() {
+        assertFalse(VsProbes.hudVisible(intArrayOf(0, 0, 0, 0)))
+        assertFalse(VsProbes.hudVisible(IntArray(0)))
+        assertTrue(VsProbes.hudVisible(intArrayOf(0, 1, 0, 0)))
+    }
+}

@@ -27,8 +27,8 @@ Saves live in the app's private storage. **EXPORT SAVES** writes them as one zip
 
 Drawn in the game's own black-and-white pixel style (ADR 0012), with an original 5x7 pixel font. On a second display it is a `Presentation` (ADR 0003); on a single screen it is a drawer opened with the NOTES tab.
 
-- **Notebook:** paged notebook shared with Sisyphus (pen, text, game snapshots, page flipping); a page is tagged with the floor only while the game shows one. A simplified browse/edit UI from the Sisyphus core is still to be synced (see CORE-COPY.md).
-- **Status strip:** floor number and locust count, small, at the top. Both are read from `obj_inventory.ds_player_info`, the grid the game's HUD object draws from (floor `[1,2]`, locusts `[1,1]`, shown only while the HUD flag `[0,1]` is set, two digits capped at 99). Nothing else is read, and nothing shows at the title or in menus.
+- **Notebook:** paged notebook shared with Sisyphus (pen, text, game snapshots, page flipping); a page is tagged with the floor only while the game shows one. Browse mode shows a large page preview with flip arrows and a + button; tapping the preview opens edit mode (WRITE, SHOT, DRAW, UNDO, DONE). The snapshot (SHOT) copies the game surface with `PixelCopy`. Synced from Sisyphus commit 6e7bcf4.
+- **Status strip:** floor number and locust count, small, at the top, shown only while one of the game's HUD objects (`obj_floor_hpn` to `obj_floor_hpn4`) exists, so nothing shows at the title, in menus or in cutscenes. Both are read from `obj_inventory.ds_player_info`, the grid the game's HUD object draws from (floor `[1,2]`, locusts `[1,1]`, shown only while the HUD flag `[0,1]` is set, two digits capped at 99). Nothing else is read, and nothing shows at the title or in menus.
 - **Palette:** the companion follows the palette chosen in the game (`global.palette_array`, read live through the runner): the darkest colour is the background, the lightest the ink, the third the borders.
 - **FPS counter** (toggle) and a touch **PAUSE** button (presses Start). There is no undo or restart button: Void Stranger has its own.
 
@@ -72,3 +72,11 @@ Test saves and settings were copied off the device with `run-as`, then cleared (
 
 - this app: `work/save-backups/io.github.twinportgames.voidstranger/20261219-015104` (`app-state.tar`: saves, settings)
 - stock Butterscotch app, Void Stranger save only: `work/save-backups/net.perfectdreams.butterscotch/20261219-015111` (`voidstranger-saves.tar`). Its other library entries were not touched.
+
+## Steps for the user: notebook and HUD strip (nothing to inject, please do by hand)
+
+1. Play, and reach any floor. The strip at the top of display 2 should say FLOOR n (and LOCUSTS nn when the game's HUD shows locusts). Open the game's pause menu or go back to the title: the strip should go blank, as the HUD does.
+2. Tap + on the notebook to add a page: it is tagged with the floor. Tap the page preview to edit: WRITE (type a note), SHOT (copies the game screen), DRAW (pen, eraser, colours), DONE. Flip pages with the arrows or by swiping the preview.
+3. Walk to another floor and add a page: a different floor tag. Long-press the preview for DELETE PAGE and MOVE EARLIER/LATER.
+4. Known: the notebook still has its own focus model; L1/R1 page flipping may take those buttons from the game while the notebook has focus (see CORE-COPY.md).
+5. Another app (`rip.moth.cocoonshell`, an external-display activity) was drawing on display 2 during the last test and covered the companion; close it first if display 2 shows coloured squares.

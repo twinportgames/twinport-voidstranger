@@ -1,0 +1,68 @@
+From f4c5a88f0f0604dd425e082d02d0eda8b9ebf51c Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 08:42:53 +0100
+Subject: [PATCH] Add host query: live instance count of an object (Twinport
+ HUD visibility)
+
+---
+ src/android/main.c | 10 ++++++++++
+ src/vm_builtins.c  | 10 ++++++++++
+ src/vm_builtins.h  |  2 ++
+ 3 files changed, 22 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index 13e2044..d315e26 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -210,6 +210,16 @@ JNIEXPORT jdouble JNICALL JNI_FN(peekGlobalArrayReal)(JNIEnv* env, MAYBE_UNUSED
+     return result;
+ }
+ 
++// Twinport: number of live instances of an object (0 when none). Render thread only.
++JNIEXPORT jint JNICALL JNI_FN(countObjectInstances)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jObject) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->currentRoom == nullptr) return 0;
++    const char* object = (*env)->GetStringUTFChars(env, jObject, nullptr);
++    int32_t n = VMBuiltins_countObjectInstances(runner, object);
++    (*env)->ReleaseStringUTFChars(env, jObject, object);
++    return n;
++}
++
+ JNIEXPORT void JNICALL JNI_FN(gotoRoom)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jint roomIndex) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index d8fe46d..423d783 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -24777,6 +24777,16 @@ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName,
+     return true;
+ }
+ 
++// Host query (Twinport): number of live instances of the named object (0 when the object does not exist). Render thread only.
++int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName) {
++    if (runner == nullptr || runner->dataWin == nullptr || runner->instancesByObject == nullptr) return 0;
++    repeat(runner->dataWin->objt.count, i) {
++        const char* name = runner->dataWin->objt.objects[i].name;
++        if (name != nullptr && strcmp(name, objectName) == 0) return (int32_t) arrlen(runner->instancesByObject[i]);
++    }
++    return 0;
++}
++
+ void VMBuiltins_registerAll(VMContext* ctx) {
+     requireMessage(!ctx->registeredBuiltinFunctions, "Attempting to register all VMBuiltins, but it was already registered!");
+     ctx->registeredBuiltinFunctions = true;
+diff --git a/src/vm_builtins.h b/src/vm_builtins.h
+index b130ab4..eba9213 100644
+--- a/src/vm_builtins.h
++++ b/src/vm_builtins.h
+@@ -298,4 +298,6 @@ bool VMBuiltins_peekObjectGridCell(struct Runner* runner, const char* objectName
+ 
+ bool VMBuiltins_peekGlobalArrayReal(struct Runner* runner, const char* varName, int32_t index, double* out);
+ 
++int32_t VMBuiltins_countObjectInstances(struct Runner* runner, const char* objectName);
++
+ #endif /* _BS_VM_BUILTINS_H_ */
+-- 
+2.50.1 (Apple Git-155)
+

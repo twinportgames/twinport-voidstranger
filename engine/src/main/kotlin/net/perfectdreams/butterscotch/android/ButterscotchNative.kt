@@ -43,6 +43,8 @@ object ButterscotchNative {
     /** NaN when the global does not exist, is not an array, or the element is not a number. */
     external fun peekGlobalArrayReal(varName: String, index: Int): Double
 
+    external fun countObjectInstances(objectName: String): Int
+
     @Volatile var currentTitle: String? = null
         private set
     @Volatile var gameWidth: Int = 0
