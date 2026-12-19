@@ -43,3 +43,11 @@ Two bugs found and fixed on the way: the game's **Quit Game** did nothing (Butte
 - **Minify (R8) is off, decided from the source rather than by luck.** `JNI_OnLoad` in `third_party/butterscotch/src/android/main.c` calls `FindClass("net/perfectdreams/butterscotch/android/ButterscotchNative")` and `GetStaticMethodID` for `onTitleChanged` and `onGameSizeChanged` by exact name. R8 renames or strips both unless they are kept, and a failed lookup aborts the library load. Keep rules could fix that, but the APK is mostly native code and assets (the Kotlin dex is small), so minifying saves little and risks a crash that only shows on a device. If it is ever turned on, add `-keep class net.perfectdreams.butterscotch.android.ButterscotchNative { *; }` and test on a device.
 - Version: `versionName 0.1.0`, `versionCode 1`. Bump both in `app/build.gradle.kts` for each release.
 
+
+## Version check
+
+`data/PinnedBuild.kt` holds the size and SHA-1 of the five files of Void Stranger 1.1.3 (the same SHA-1s as `release/recompa.json`; keep the two in step). The importer records each file's SHA-1 in `install.json`; `LauncherActivity.refresh()` shows the warning when they differ and the player has not answered CONTINUE for that import (`Settings.versionWarningAcceptedFor`, keyed by the manifest's `importedAt`). VERIFY FILES hashes every file again and fills in missing SHA-1s for installs made before the check. It only warns: nothing in the app blocks play on a mismatch. Tests: `PinnedBuildTest` in `ImportTest.kt`.
+
+## Engine patches
+
+`patches/butterscotch/` applies on the pinned Butterscotch commit with `git am`. `0010` fixes `object_is_ancestor` (it read `objects[-1]`). The other parent-chain loops in the engine (`runner.c`, `event_table.c`, `vm.c`) are already bounded by the table size and a depth of 32.

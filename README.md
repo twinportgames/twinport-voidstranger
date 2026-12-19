@@ -4,11 +4,11 @@ An Android app that plays **Void Stranger** from **your own copy** of the game. 
 
 The app contains no game data. You import the game from your own Steam install, and it never leaves your device. The app has no network access, ads, billing, analytics or updater.
 
-*Void Stranger is a game by System Erasure. This project is not affiliated with or endorsed by them. Please buy the game.*
+*Void Stranger is a game by System Erasure. This project is **not affiliated with or endorsed by** System Erasure or Butterscotch. Please buy the game.*
 
 ## What you need
 
-- **Your own copy of Void Stranger on Steam**, the Windows build, **version 1.1.3** (Steam app 2121980, depot 2121981, manifest 6229122826867526209). The app is built for exactly this version.
+- **Your own copy of Void Stranger on Steam**, the Windows build, **version 1.1.3** (Steam app 2121980, depot 2121981, manifest 6229122826867526209). This is the version the app was tested with. Another version may import, but the app warns you first (see below).
 - An **arm64 Android device**, Android 11 or newer.
 - Free space: about 310 MB for the game data (it goes to the SD card when there is one), plus the app.
 - A gamepad is recommended. The game was tested on a Retroid Pocket Duo.
@@ -16,25 +16,45 @@ The app contains no game data. You import the game from your own Steam install, 
 ## Installing and importing the game
 
 1. Install the APK from the releases page.
-2. Get the game's folder from your PC onto the device (copy it, or zip it). The folder that holds `data.win` must be reachable from the Android file picker.
+2. Get the game's folder from your PC onto the device (copy it, or zip it). The folder that holds `data.win` must be reachable from the Android file picker. On Android 11 and newer the picker cannot open another app's folder or the top of an SD card, so put the folder in a normal place such as `Download` or a new folder on the SD card.
 3. Open the app and tap **IMPORT FOLDER** (pick the folder that contains `data.win`) or **IMPORT ZIP**.
 4. The app needs these five files: `data.win`, `audiogroup1.dat`, `audiogroup2.dat`, `voidstranger_data.csv` and `options.ini`. Other files next to `data.win` are copied too, except Windows programs (`.exe`, `.dll`) and the `steamapps` folder.
-5. Every copied file is verified: the copy is read back and checked against the source. If anything is wrong the import stops with a `COPY CORRUPT` message and removes the bad file. **VERIFY FILES** in the launcher checks everything again later.
-6. Tap **PLAY**. At the title screen, hold A until the bar fills.
+5. **Every copy is checked.** Each file is hashed while it is read, then read back from the device and hashed again. If anything is wrong the import stops with a `COPY CORRUPT` message and removes the bad file. **VERIFY FILES** in the launcher re-checks everything later.
+6. **Version check.** After the import the app compares the size and SHA-1 of the five files with Void Stranger 1.1.3. If they differ it shows: *"These files don't match Void Stranger 1.1.3, the version this app was tested with. It may not work correctly."* **CONTINUE** keeps the files and plays anyway (the app remembers your answer for that import, and shows a small note in the launcher). **CANCEL** removes the imported files so you can import another copy. The app never stops you from playing. **VERIFY FILES** runs the same check.
+7. Tap **PLAY**. At the title screen, hold A until the bar fills.
+
+![The launcher after a verified import](docs/screenshots/01-launcher.png)
 
 ## Controls
 
-- **Gamepad:** the pad is passed to the game as a real gamepad, so Void Stranger shows its own controller prompts and uses its own bindings.
-- **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game. Void Stranger's own Quit on Select returns you to the launcher.
-- **Touch controls** (Settings): Auto, On or Off. A PAUSE button appears on screen; in Auto it hides itself once you use a controller.
+- **Gamepad:** the pad is passed to the game as a real gamepad, so Void Stranger shows its **own controller prompts** (the game's button icons for a gamepad rather than keyboard keys) and uses its own bindings. D-pad (including hat-axis D-pads), sticks and face buttons all work.
+- **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game, Select included. Void Stranger's own Quit returns you to the launcher.
+- **Touch controls** (Settings): Auto, On or Off. A PAUSE button appears on screen. In Auto it hides itself once you use a controller and comes back when you touch the screen.
 
 ## The companion screen
 
-On a device with a second display, the companion screen shows there; on a single screen it is a drawer opened from the NOTES tab. It is touch-only, so the controller always drives the game. It is drawn in the game's black-and-white pixel style and follows the palette you choose in the game.
+The companion screen is a second view of the game, built for handhelds with two displays such as the Retroid Pocket Duo. It is **touch-only by design**: the controller always drives the game, and nothing on the companion screen takes the controller's focus. Following the series rules, it only ever shows what the game itself would show.
 
-- **Floor and locust count**, shown only while the game's own HUD shows them. Nothing the game would not show is ever shown.
-- **Notebook:** paged notes with typing, drawing, and screenshots of the game. Pages are tagged with the floor.
-- **FPS counter** and a **PAUSE** button (Start).
+![The game on the main display and the companion on the second display](docs/screenshots/03-side-by-side.png)
+
+What it shows, in the game's own black-and-white pixel style with an original pixel font:
+
+- **It follows the game's palette.** Change the palette in the game (Settings, Graphics, Palette) and the companion changes colour with it.
+- **A floor and locust strip** at the top: the floor you are on and your locust count. It appears only while the game's own HUD shows them. At the title, in menus and in cutscenes it is blank, so it never spoils anything.
+- **A notebook** for your own notes, in two modes:
+  - *Browse:* a large page preview with flip arrows, a **+** button to add a page, and swipe to flip. A page is tagged with the floor you were on when you made it.
+  - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Long-press a page to delete it or move it earlier or later.
+- **FPS counter** (optional) and a touch **PAUSE** button, which presses Start.
+
+![The notebook in edit mode with a game snapshot and a drawing](docs/screenshots/04-notebook.png)
+
+**On a single screen** there is no second display, so the companion becomes a drawer: a **NOTES** tab sits at the edge of the game, and sliding it open gives you the same companion over the game. The game keeps running underneath, and the controller still plays the game.
+
+![Single-screen mode with the notes drawer open](docs/screenshots/05-single-screen.png)
+
+## Settings and the menu
+
+Settings (in the launcher and the Back menu): **Touch controls** Auto/On/Off and **FPS counter** on/off. The launcher also has **REMOVE GAME DATA** (saves are kept), **IMPORT AGAIN**, and **LICENSES**.
 
 ## Saves
 
@@ -44,7 +64,15 @@ Saves, settings and notes live in the app's private storage, so uninstalling the
 
 - The floor and locust readouts follow the HUD's data, not every case of the HUD's drawing.
 - The touch controls cover only the PAUSE button, not a full on-screen pad.
-- Only version 1.1.3 of the game is supported.
+- Only Void Stranger 1.1.3 was tested. Other versions import with a warning and may not work.
+
+## Licences in the app
+
+The launcher's **LICENSES** button shows the licence texts of the third-party code inside the app (miniz, Box2D, miniaudio, stb, Wuffs, bzip2, Kotlin and AndroidX, among others). The same text is in `app/src/main/assets/licenses.txt`.
+
+## Screenshots and the game's art
+
+The screenshots show Void Stranger running. The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
 
 ## Credits
 
