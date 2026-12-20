@@ -45,6 +45,25 @@ object ButterscotchNative {
 
     external fun countObjectInstances(objectName: String): Int
 
+    // Game art from the user's own data.win (patch 0012). Independent of the runner; any thread, but one caller at a time (see GameArt).
+    external fun artOpen(dataWinPath: String): Boolean
+    external fun artClose()
+    external fun artSpriteIndex(name: String): Int
+    external fun artSpriteFrames(index: Int): Int
+    /** 8 bytes (width, height as little-endian int32) then RGBA; null when unavailable. */
+    external fun artSpriteFrameRgba(index: Int, frame: Int): ByteArray?
+    /** [count, maxHeight, then per glyph: character, x, y, w, h, shift, offset]. */
+    external fun artFontGlyphs(name: String): IntArray?
+    external fun artFontImageRgba(name: String): ByteArray?
+
+    // HUD split (patch 0012). Render thread only.
+    /** Hides every object whose name starts with [prefix] and sits at y >= [minY] from the picture; [hudTake] then returns its pixels. */
+    external fun hudSplit(on: Boolean, prefix: String, minY: Int)
+    /** Asks for a HUD capture on the next frame and returns the previous one (8 byte header, RGBA, top row first), or null. */
+    external fun hudTake(): ByteArray?
+    /** The letterboxed game picture in surface pixels: x, y, w, h. */
+    external fun getViewport(out: IntArray)
+
     @Volatile var currentTitle: String? = null
         private set
     @Volatile var gameWidth: Int = 0

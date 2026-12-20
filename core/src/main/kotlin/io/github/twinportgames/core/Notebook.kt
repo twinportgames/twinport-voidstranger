@@ -19,6 +19,8 @@ class NotebookPage(val id: String, val tag: String?, val createdAt: Long) {
     var hasSnapshot = false
     /** `<id>.ink.png` exists: ink from an old per-level notepad file, drawn under the strokes. */
     var hasInkBase = false
+    /** Made by the native-style notebook: strokes and notes are normalised to the whole 224 x 128 page. Older pages were drawn on a 4:3 page and stay that way. */
+    var native = false
     val strokes = mutableListOf<Stroke>()
     val texts = mutableListOf<TextNote>()
     private val redoStack = mutableListOf<Stroke>()
@@ -112,6 +114,7 @@ class Notebook(private val idSource: () -> String = { java.util.UUID.randomUUID(
                 put("created", p.createdAt)
                 put("snapshot", p.hasSnapshot)
                 put("inkBase", p.hasInkBase)
+                if (p.native) put("native", true)
                 put("strokes", JSONArray().also { sa ->
                     for (s in p.strokes) sa.put(JSONObject().apply {
                         put("c", s.color); put("s", s.size); put("e", s.erase)
@@ -139,6 +142,7 @@ class Notebook(private val idSource: () -> String = { java.util.UUID.randomUUID(
                 val p = NotebookPage(po.getString("id"), if (po.has("tag")) po.getString("tag") else null, po.optLong("created"))
                 p.hasSnapshot = po.optBoolean("snapshot")
                 p.hasInkBase = po.optBoolean("inkBase")
+                p.native = po.optBoolean("native")
                 val sa = po.optJSONArray("strokes") ?: JSONArray()
                 for (j in 0 until sa.length()) {
                     val so = sa.getJSONObject(j)

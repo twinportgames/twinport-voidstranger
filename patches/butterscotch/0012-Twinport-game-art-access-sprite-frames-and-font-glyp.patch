@@ -1,0 +1,295 @@
+From c6378f0e1e0e74f0bd4074f229f01bec2f46b45a Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 21:06:58 +0100
+Subject: [PATCH 12/12] Twinport: game art access (sprite frames and font
+ glyphs from the user's data.win, independent of the runner) and HUD split
+ (hide the HUD row from the picture and hand its pixels to the host)
+
+---
+ src/android/main.c | 211 +++++++++++++++++++++++++++++++++++++++++++++
+ src/runner.c       |  12 +++
+ src/runner.h       |   8 ++
+ 3 files changed, 231 insertions(+)
+
+diff --git a/src/android/main.c b/src/android/main.c
+index d315e26..fdec323 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -15,6 +15,7 @@
+ #include "ma_audio_system.h"
+ #include "noop_audio_system.h"
+ #include "gl/gl_renderer.h"
++#include "image/image_decoder.h"
+ #include "stb_ds.h"
+ 
+ #include "log.h"
+@@ -253,6 +254,214 @@ JNIEXPORT void JNICALL JNI_FN(setMouseButtonState)(MAYBE_UNUSED JNIEnv* env, MAY
+     }
+ }
+ 
++
++// ===[ Twinport: game art access ]===
++// The launcher and the companion screen draw with sprites and fonts from the user's own data.win, decoded here at run time (nothing is
++// cached on disk, nothing ships in the app). This is a separate light parse (sprites, texture page directory, fonts), independent of the
++// runner, so it also works before a game is started. Texture pages are decoded one at a time and thrown away.
++static DataWin* gArtDw = nullptr;
++static char* gArtPath = nullptr;
++
++JNIEXPORT void JNICALL JNI_FN(artClose)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls) {
++    if (gArtDw != nullptr) { DataWin_free(gArtDw); gArtDw = nullptr; }
++    free(gArtPath); gArtPath = nullptr;
++}
++
++JNIEXPORT jboolean JNICALL JNI_FN(artOpen)(JNIEnv* env, jclass cls, jstring jPath) {
++    JNI_FN(artClose)(env, cls);
++    const char* path = (*env)->GetStringUTFChars(env, jPath, nullptr);
++    gArtDw = DataWin_parse(path, (DataWinParserOptions) {
++        .parseGen8 = true, .parseStrg = true, .parseSprt = true, .parseTpag = true, .parseTxtr = true, .parseFont = true,
++        .skipLoadingPreciseMasksForNonPreciseSprites = true, .lazyLoadTextures = true,
++    });
++    if (gArtDw != nullptr) gArtPath = safeStrdup(path);
++    (*env)->ReleaseStringUTFChars(env, jPath, path);
++    return gArtDw != nullptr ? JNI_TRUE : JNI_FALSE;
++}
++
++JNIEXPORT jint JNICALL JNI_FN(artSpriteIndex)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
++    if (gArtDw == nullptr) return -1;
++    const char* name = (*env)->GetStringUTFChars(env, jName, nullptr);
++    int found = -1;
++    for (uint32_t i = 0; i < gArtDw->sprt.count; i++) {
++        const char* n = gArtDw->sprt.sprites[i].name;
++        if (n != nullptr && strcmp(n, name) == 0) { found = (int) i; break; }
++    }
++    (*env)->ReleaseStringUTFChars(env, jName, name);
++    return found;
++}
++
++// Frame count of a sprite (0 when unknown).
++JNIEXPORT jint JNICALL JNI_FN(artSpriteFrames)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jint idx) {
++    if (gArtDw == nullptr || 0 > idx || (uint32_t) idx >= gArtDw->sprt.count) return 0;
++    return (jint) gArtDw->sprt.sprites[idx].textureCount;
++}
++
++// Decodes the RGBA of one texture page item into its bounding box. Returns 8 bytes (width, height as little-endian int32) then pixels.
++static jbyteArray artTpagRgba(JNIEnv* env, int32_t tpagIdx) {
++    DataWin* dw = gArtDw;
++    if (dw == nullptr || 0 > tpagIdx || (uint32_t) tpagIdx >= dw->tpag.count) return nullptr;
++    TexturePageItem* tp = &dw->tpag.items[tpagIdx];
++    if (!tp->present || 0 > tp->texturePageId || (uint32_t) tp->texturePageId >= dw->txtr.count) return nullptr;
++    Texture* tex = &dw->txtr.textures[tp->texturePageId];
++    if (tex->blobOffset == 0 || tex->blobSize == 0 || tex->externalPath != nullptr) return nullptr;
++    uint8_t* blob = tex->blobData;
++    uint8_t* owned = nullptr;
++    if (blob == nullptr) {
++        FILE* f = fopen(gArtPath, "rb");
++        if (f == nullptr) return nullptr;
++        owned = (uint8_t*) malloc(tex->blobSize);
++        bool ok = owned != nullptr && fseek(f, (long) tex->blobOffset, SEEK_SET) == 0 && fread(owned, 1, tex->blobSize, f) == tex->blobSize;
++        fclose(f);
++        if (!ok) { free(owned); return nullptr; }
++        blob = owned;
++    }
++    int pw = 0, ph = 0;
++    uint8_t* page = ImageDecoder_decodeToRgba(blob, tex->blobSize, DataWin_isVersionAtLeast(dw, 2022, 5, 0, 0), &pw, &ph);
++    free(owned);
++    if (page == nullptr) return nullptr;
++    int bw = tp->boundingWidth, bh = tp->boundingHeight;
++    if (bw <= 0 || bh <= 0 || bw > 2048 || bh > 2048) { free(page); return nullptr; }
++    size_t total = 8 + (size_t) bw * bh * 4;
++    uint8_t* out = (uint8_t*) calloc(1, total);
++    if (out == nullptr) { free(page); return nullptr; }
++    out[0] = bw & 0xFF; out[1] = (bw >> 8) & 0xFF; out[4] = bh & 0xFF; out[5] = (bh >> 8) & 0xFF;
++    for (int y = 0; y < tp->sourceHeight; y++) {
++        int dy = tp->targetY + y, sy = tp->sourceY + y;
++        if (dy < 0 || dy >= bh || sy >= ph) continue;
++        for (int x = 0; x < tp->sourceWidth; x++) {
++            int dx = tp->targetX + x, sx = tp->sourceX + x;
++            if (dx < 0 || dx >= bw || sx >= pw) continue;
++            memcpy(out + 8 + ((size_t) dy * bw + dx) * 4, page + ((size_t) sy * pw + sx) * 4, 4);
++        }
++    }
++    free(page);
++    jbyteArray result = (*env)->NewByteArray(env, (jsize) total);
++    if (result != nullptr) (*env)->SetByteArrayRegion(env, result, 0, (jsize) total, (const jbyte*) out);
++    free(out);
++    return result;
++}
++
++JNIEXPORT jbyteArray JNICALL JNI_FN(artSpriteFrameRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jint idx, jint frame) {
++    if (gArtDw == nullptr || 0 > idx || (uint32_t) idx >= gArtDw->sprt.count) return nullptr;
++    Sprite* sprite = &gArtDw->sprt.sprites[idx];
++    if (0 > frame || (uint32_t) frame >= sprite->textureCount || sprite->tpagIndices == nullptr) return nullptr;
++    return artTpagRgba(env, sprite->tpagIndices[frame]);
++}
++
++static Font* artFindFont(const char* name) {
++    if (gArtDw == nullptr) return nullptr;
++    for (uint32_t i = 0; i < gArtDw->font.count; i++) {
++        Font* f = &gArtDw->font.fonts[i];
++        if (f->name != nullptr && strcmp(f->name, name) == 0) return f;
++    }
++    return nullptr;
++}
++
++// Glyph table of a font: [glyphCount, maxGlyphHeight, then per glyph: character, x, y, w, h, shift, offset]. Coordinates index the image from artFontImageRgba.
++JNIEXPORT jintArray JNICALL JNI_FN(artFontGlyphs)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
++    const char* name = (*env)->GetStringUTFChars(env, jName, nullptr);
++    Font* f = artFindFont(name);
++    (*env)->ReleaseStringUTFChars(env, jName, name);
++    if (f == nullptr) return nullptr;
++    jsize n = (jsize) (2 + 7 * f->glyphCount);
++    jint* v = (jint*) malloc(sizeof(jint) * n);
++    if (v == nullptr) return nullptr;
++    v[0] = (jint) f->glyphCount; v[1] = (jint) f->maxGlyphHeight;
++    for (uint32_t i = 0; i < f->glyphCount; i++) {
++        FontGlyph* g = &f->glyphs[i]; jint* o = v + 2 + 7 * i;
++        o[0] = g->character; o[1] = g->sourceX; o[2] = g->sourceY; o[3] = g->sourceWidth; o[4] = g->sourceHeight; o[5] = g->shift; o[6] = g->offset;
++    }
++    jintArray out = (*env)->NewIntArray(env, n);
++    if (out != nullptr) (*env)->SetIntArrayRegion(env, out, 0, n, v);
++    free(v);
++    return out;
++}
++
++JNIEXPORT jbyteArray JNICALL JNI_FN(artFontImageRgba)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jName) {
++    const char* name = (*env)->GetStringUTFChars(env, jName, nullptr);
++    Font* f = artFindFont(name);
++    (*env)->ReleaseStringUTFChars(env, jName, name);
++    if (f == nullptr) return nullptr;
++    return artTpagRgba(env, f->tpagIndex);
++}
++
++
++// ===[ Twinport: HUD split ]===
++// Hides the game's HUD row from the main picture and hands its pixels to the host (the companion screen draws them). [prefix] picks the HUD
++// objects by name, [minY] is the first row of the HUD. [on] false restores the stock behaviour. Render thread only.
++static uint8_t* gHudPixels = nullptr;
++static int32_t gHudW = 0, gHudH = 0;
++static bool gHudWanted = false;
++static bool gHudReady = false;
++
++JNIEXPORT void JNICALL JNI_FN(hudSplit)(JNIEnv* env, MAYBE_UNUSED jclass cls, jboolean on, jstring jPrefix, jint minY) {
++    Runner* runner = gRunner;
++    if (runner == nullptr || runner->dataWin == nullptr) return;
++    free(runner->twHudObjects); runner->twHudObjects = nullptr; runner->twHudObjectCount = 0;
++    runner->twHudSplit = false; runner->twHudCapture = false; gHudReady = false;
++    if (!on) return;
++    const char* prefix = (*env)->GetStringUTFChars(env, jPrefix, nullptr);
++    uint32_t n = runner->dataWin->objt.count;
++    runner->twHudObjects = (uint8_t*) calloc(n > 0 ? n : 1, 1);
++    if (runner->twHudObjects != nullptr) {
++        runner->twHudObjectCount = n;
++        for (uint32_t i = 0; i < n; i++) {
++            const char* nm = runner->dataWin->objt.objects[i].name;
++            if (nm != nullptr && strncmp(nm, prefix, strlen(prefix)) == 0) runner->twHudObjects[i] = 1;
++        }
++        runner->twHudMinY = (float) minY; runner->twHudSurface = -1; runner->twHudSplit = true;
++    }
++    (*env)->ReleaseStringUTFChars(env, jPrefix, prefix);
++}
++
++// Asks for the HUD to be captured on the next frame. Returns the last captured picture once: 8 bytes (width, height as little-endian int32)
++// then RGBA rows top to bottom, or null when there is no new one. Transparent where the HUD drew nothing.
++JNIEXPORT jbyteArray JNICALL JNI_FN(hudTake)(JNIEnv* env, MAYBE_UNUSED jclass cls) {
++    gHudWanted = true;
++    if (!gHudReady || gHudPixels == nullptr) return nullptr;
++    gHudReady = false;
++    size_t total = 8 + (size_t) gHudW * gHudH * 4;
++    jbyteArray out = (*env)->NewByteArray(env, (jsize) total);
++    if (out == nullptr) return nullptr;
++    jint hdr[2] = {gHudW, gHudH};
++    (*env)->SetByteArrayRegion(env, out, 0, 8, (const jbyte*) hdr);
++    (*env)->SetByteArrayRegion(env, out, 8, (jsize) (total - 8), (const jbyte*) gHudPixels);
++    return out;
++}
++
++// Before the views draw: make sure the capture surface exists, clear it, and switch capturing on for this frame.
++static void hudBeginFrame(Runner* runner) {
++    runner->twHudCapture = false;
++    if (!runner->twHudSplit || !gHudWanted || runner->renderer == nullptr) return;
++    int32_t w = runner->applicationWidth, h = runner->applicationHeight;
++    if (w <= 0 || h <= 0) return;
++    Renderer* r = runner->renderer;
++    if (runner->twHudSurface < 0 || !Renderer_surfaceExists(r, runner->twHudSurface)) runner->twHudSurface = Renderer_createSurface(r, w, h);
++    GLRenderer* gl = (GLRenderer*) r;
++    if (runner->twHudSurface < 0 || (uint32_t) runner->twHudSurface >= gl->surfaceCount || gl->surfaces[runner->twHudSurface] == 0) return;
++    GLint prev = 0; glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
++    glBindFramebuffer(GL_FRAMEBUFFER, gl->surfaces[runner->twHudSurface]);
++    glDisable(GL_SCISSOR_TEST);
++    glClearColor(0.0f, 0.0f, 0.0f, 0.0f); glClear(GL_COLOR_BUFFER_BIT);
++    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint) prev);
++    runner->twHudCapture = true;
++}
++
++// After the views drew: read the capture surface back.
++static void hudEndFrame(Runner* runner) {
++    if (!runner->twHudCapture) return;
++    runner->twHudCapture = false; gHudWanted = false;
++    GLRenderer* gl = (GLRenderer*) runner->renderer;
++    int32_t id = runner->twHudSurface;
++    int32_t w = gl->surfaceWidth[id], h = gl->surfaceHeight[id];
++    if (w <= 0 || h <= 0 || w > 2048 || h > 2048) return;
++    if (gHudW != w || gHudH != h || gHudPixels == nullptr) { free(gHudPixels); gHudPixels = (uint8_t*) malloc((size_t) w * h * 4); gHudW = w; gHudH = h; }
++    if (gHudPixels == nullptr) return;
++    if (!GLCommon_surfaceGetPixels(gl->surfaces, gl->surfaceWidth, gl->surfaceHeight, gl->surfaceCount, id, gHudPixels)) return;
++    gHudReady = true;
++}
++
+ // ===[ DataWin handle API ]===
+ 
+ JNIEXPORT jlong JNICALL JNI_FN(dataWinParseLight)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jWadPath) {
+@@ -826,7 +1035,9 @@ JNIEXPORT jint JNICALL JNI_FN(stepAndDraw)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSE
+ 
+     Runner_updateMousePosition(runner, winW, winH, gNormalizedCursorX * winW, gNormalizedCursorY * winH);
+ 
++    hudBeginFrame(runner);
+     Runner_drawViews(runner, gameW, gameH, false);
++    hudEndFrame(runner);
+     runner->renderer->vtable->endFrameInit(runner->renderer);
+     Runner_drawPost(runner, winW, winH);
+     runner->renderer->vtable->endFrameEnd(runner->renderer);
+diff --git a/src/runner.c b/src/runner.c
+index 1933568..6b39044 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -915,6 +915,18 @@ static void rebuildDrawableCacheIfDirty(Runner* runner) {
+ }
+ 
+ void Runner_drawInstance(Runner* runner, Instance* inst) {
++    if (runner->twHudSplit && runner->twHudObjects != nullptr && inst->objectIndex >= 0 && (uint32_t) inst->objectIndex < runner->twHudObjectCount
++        && runner->twHudObjects[inst->objectIndex] && inst->y >= runner->twHudMinY) {
++        // Twinport: this is a HUD part the host shows on the companion screen. Off the main picture; on a capture frame into the host surface.
++        if (!runner->twHudCapture || runner->twHudSurface < 0 || runner->renderer == nullptr || !runner->drawEnabled) return;
++        int32_t ownerObjectIndex = -1;
++        int32_t codeId = findEventCodeIdAndOwner(runner, inst->objectIndex, EVENT_DRAW, DRAW_NORMAL, &ownerObjectIndex);
++        Runner_surfaceSetTarget(runner, runner->twHudSurface);
++        if (codeId >= 0) Runner_executeResolvedEvent(runner, inst, nullptr, EVENT_DRAW, DRAW_NORMAL, codeId, ownerObjectIndex);
++        else Renderer_drawSelf(runner->renderer, inst);
++        Runner_surfaceResetTarget(runner);
++        return;
++    }
+     if (runner->drawEnabled) {
+         int32_t ownerObjectIndex = -1;
+         int32_t codeId = findEventCodeIdAndOwner(runner, inst->objectIndex, EVENT_DRAW, DRAW_NORMAL, &ownerObjectIndex);
+diff --git a/src/runner.h b/src/runner.h
+index d3ebc56..ec15883 100644
+--- a/src/runner.h
++++ b/src/runner.h
+@@ -788,6 +788,14 @@ struct Runner {
+     DisabledObjEntry* disabledObjects; // stb_ds string hashmap, nullptr = no filtering
+     struct { int key; Instance* value; }* instancesById;
+     bool drawEnabled;
++    // Twinport HUD split: instances of the flagged objects (twHudObjects, indexed by object) at y >= twHudMinY are not drawn to the screen.
++    // On a capture frame they draw into the host surface twHudSurface instead, which the host reads back.
++    bool twHudSplit;
++    bool twHudCapture;
++    int32_t twHudSurface;
++    float twHudMinY;
++    uint8_t* twHudObjects;
++    uint32_t twHudObjectCount;
+     bool forceDrawDepth;
+     bool applyOffsetForPrimitives;
+     // Depth-sorted unified list of all drawables (instances + tiles + runtime layers) for the current room.
+-- 
+2.50.1 (Apple Git-155)
+

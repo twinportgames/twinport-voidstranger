@@ -29,8 +29,9 @@ import android.window.OnBackInvokedDispatcher
 import androidx.drawerlayout.widget.DrawerLayout
 import io.github.twinportgames.core.CompanionPresentation
 import io.github.twinportgames.core.MenuModel
-import io.github.twinportgames.core.PixelMenuView
-import io.github.twinportgames.core.PixelStyle
+import io.github.twinportgames.core.NativeImage
+import io.github.twinportgames.core.NativeView
+import io.github.twinportgames.core.Shades
 import io.github.twinportgames.core.TouchControlsPolicy
 import io.github.twinportgames.voidstranger.data.InstallVerifier
 import io.github.twinportgames.voidstranger.engine.GamepadRouter
@@ -62,7 +63,10 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private var textFocus = false
 
     private val menuModel = MenuModel(4)
-    private lateinit var menu: PixelMenuView
+    private lateinit var menu: NativeView
+    private var menuItems: List<Item> = emptyList()
+    private var look: Look = Look.load(null, Shades.MONO)
+    private var shades: Shades = Shades.MONO
     private var menuOpen = false
     private var menuPage = Page.MAIN
     private var lastBackAt = 0L
@@ -81,7 +85,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         override fun run() {
             runner?.let { companion?.onSnapshot(it.snapshot) }
             syncTextFocus()
-            handler.postDelayed(this, 400)
+            handler.postDelayed(this, 150)
         }
     }
 
@@ -92,7 +96,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
             override fun notesDir(): File = paths.notesDir
             override fun fpsEnabled() = settings.fpsCounter
             override fun setFpsEnabled(enabled: Boolean) { settings.fpsCounter = enabled }
-            override fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) = this@GameActivity.captureTopScreen(onResult)
+            override fun dataWinPath(): String? = paths.readManifest()?.let { File(it.dir, "data.win").path }
+            override fun captureGame(onResult: (NativeImage?) -> Unit) = this@GameActivity.captureGame(onResult)
         }
     }
 
@@ -114,6 +119,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
             VsProbes.ALL, VsProbes.HUD_OBJECTS, this,
         )
         runner = r
+        look = Look.load(File(manifest.dir, "data.win").path, shades)
         router = GamepadRouter(r)
         dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -130,7 +136,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         frame.addView(surface, FrameLayout.LayoutParams(-1, -1))
         surfaceHolder = frame
 
-        menu = PixelMenuView(this, menuModel, ::chooseMenu).also { it.visibility = View.GONE; it.applyStyle(PixelStyle.monochrome(resources.displayMetrics.density)) }
+        menu = NativeView(this, Screens.MAIN_W, Screens.MAIN_H) { bm -> Screens.menu(bm, look, menuItems, menuModel.selected, null) }.also { it.visibility = View.GONE; it.onTouch = ::menuTouch }
         frame.addView(menu, FrameLayout.LayoutParams(-1, -1))
 
         val dl = DrawerLayout(this)
@@ -165,6 +171,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         if (display != null && current?.displayId == display.displayId) return
         companion?.save()
         presentation?.dismiss(); presentation = null
+        runner?.hudSplit = display != null
         drawerHost?.removeAllViews()
         if (display != null) {
             drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
@@ -183,6 +190,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
             addDrawerTab()
         }
         companion?.onStyleChanged = ::followPalette
+        companion?.setDrawerOpen(false)
         companion?.setTouchButtonsVisible(policy.buttonsVisible)
     }
 
@@ -190,25 +198,42 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private fun addDrawerTab() {
         val frame = surfaceHolder ?: return
         frame.findViewWithTag<View>("tab")?.let { frame.removeView(it) }
-        val tab = io.github.twinportgames.core.PixelButton(this, { "NOTES" }) { drawer?.openDrawer(Gravity.END) }
-        tab.tag = "tab"; tab.textScale = 1; tab.filled = true
-        tab.applyStyle(PixelStyle.monochrome(resources.displayMetrics.density))
-        frame.addView(tab, FrameLayout.LayoutParams((120 * resources.displayMetrics.density).toInt(), (36 * resources.displayMetrics.density).toInt(), Gravity.TOP or Gravity.END))
+        val k = Math.max(2, Math.round(3 * resources.displayMetrics.density))
+        val tab = NativeView(this, 40, 14) { bm ->
+            bm.clear(shades.bg); bm.brackets(0, 0, 40, 14, shades.dim, 4); look.font.draw(bm, 20 - look.font.width("NOTES") / 2, 1, "NOTES", shades.ink)
+        }
+        tab.tag = "tab"; tab.onTouch = { action, _, _ -> if (action == MotionEvent.ACTION_UP) drawer?.openDrawer(Gravity.END); true }
+        frame.addView(tab, FrameLayout.LayoutParams(40 * k, 14 * k, Gravity.TOP or Gravity.END))
         frame.removeView(menu); frame.addView(menu, FrameLayout.LayoutParams(-1, -1)) // keep the menu above the tab
     }
 
-    private fun followPalette(st: PixelStyle) {
-        menu.applyStyle(st)
-        surfaceHolder?.findViewWithTag<io.github.twinportgames.core.PixelButton>("tab")?.applyStyle(st)
-        drawerHost?.setBackgroundColor(st.bg)
+    private fun followPalette(sh: Shades) {
+        shades = sh
+        look = Look.load(paths.readManifest()?.let { File(it.dir, "data.win").path }, sh)
+        menu.redraw()
+        surfaceHolder?.findViewWithTag<NativeView>("tab")?.redraw()
+        drawerHost?.setBackgroundColor(sh.bg)
     }
 
-    /** Copies the game surface as the player sees it (the companion drawer and menu are not part of it). */
-    private fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) {
+    /** Copies the game surface and cuts the 224 x 128 playfield out of it at the game's own pixel size (a SHOT, one to one). */
+    private fun captureGame(onResult: (NativeImage?) -> Unit) {
         val sv = gameSurface
         if (sv == null || sv.width <= 0 || sv.height <= 0) { onResult(null); return }
+        val vp = runner?.snapshot?.viewport?.takeIf { it[2] > 0 && it[3] > 0 } ?: intArrayOf(0, 0, sv.width, sv.height)
         val bmp = android.graphics.Bitmap.createBitmap(sv.width, sv.height, android.graphics.Bitmap.Config.ARGB_8888)
-        android.view.PixelCopy.request(sv, bmp, { result -> handler.post { onResult(if (result == android.view.PixelCopy.SUCCESS) bmp else null) } }, handler)
+        android.view.PixelCopy.request(sv, bmp, { result ->
+            val out = if (result == android.view.PixelCopy.SUCCESS) {
+                val px = IntArray(224 * 128)
+                for (j in 0 until 128) for (i in 0 until 224) {
+                    val sx = (vp[0] + (i * vp[2] + vp[2] / 2) / 224).coerceIn(0, bmp.width - 1)
+                    val sy = (vp[1] + (j * vp[3] + vp[3] / 2) / 144).coerceIn(0, bmp.height - 1)
+                    px[j * 224 + i] = bmp.getPixel(sx, sy) or (0xFF shl 24)
+                }
+                NativeImage(224, 128, px)
+            } else null
+            bmp.recycle()
+            handler.post { onResult(out) }
+        }, handler)
     }
 
     /** Typing a note needs the soft keyboard, so the companion window is focusable only while the notebook text field is open. */
@@ -276,15 +301,24 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     private fun showPage(page: Page) {
         menuPage = page
-        when (page) {
-            Page.MAIN -> menu.show("PAUSED", listOf({ "RESUME" }, { "SETTINGS" }, { "SAVE EXPORT" }, { "QUIT TO LAUNCHER" }))
-            Page.SETTINGS -> menu.show("SETTINGS", listOf(
-                { "TOUCH CONTROLS: ${policy.mode.label.uppercase()}" },
-                { "FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}" },
-                { "BACK" },
-            ))
+        menuItems = when (page) {
+            Page.MAIN -> listOf("RESUME", "SETTINGS", "SAVE EXPORT", "QUIT TO LAUNCHER").map { Item(it) }
+            Page.SETTINGS -> listOf(
+                "TOUCH CONTROLS: ${policy.mode.label.uppercase()}",
+                "FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}",
+                "BACK",
+            ).map { Item(it) }
         }
-        menuModel.reset(); menu.refresh()
+        menuModel.count = menuItems.size
+        menuModel.reset(); menu.redraw()
+    }
+
+    private fun menuTouch(action: Int, x: Int, y: Int): Boolean {
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_DOWN) return true
+        val h = Screens.menuHits(menuItems.size).firstOrNull { it.contains(x, y) } ?: return true
+        val i = h.id.toInt()
+        if (action == MotionEvent.ACTION_DOWN) { menuModel.select(i); menu.redraw() } else if (menuModel.selected == i) chooseMenu(i)
+        return true
     }
 
     private fun openMenu() {
@@ -305,7 +339,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         runner?.paused = false
     }
 
-    private fun moveMenu(delta: Int) { menuModel.move(delta); menu.refresh() }
+    private fun moveMenu(delta: Int) { menuModel.move(delta); menu.redraw() }
 
     private fun chooseMenu(index: Int) {
         when (menuPage) {
@@ -316,8 +350,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
                 3 -> finish()
             }
             Page.SETTINGS -> when (index) {
-                0 -> { policy.mode = policy.mode.next(); settings.touchControls = policy.mode; companion?.setTouchButtonsVisible(policy.buttonsVisible); menu.refresh() }
-                1 -> { settings.fpsCounter = !settings.fpsCounter; menu.refresh() }
+                0 -> { policy.mode = policy.mode.next(); settings.touchControls = policy.mode; companion?.setTouchButtonsVisible(policy.buttonsVisible); menu.redraw() }
+                1 -> { settings.fpsCounter = !settings.fpsCounter; menu.redraw() }
                 2 -> showPage(Page.MAIN)
             }
         }

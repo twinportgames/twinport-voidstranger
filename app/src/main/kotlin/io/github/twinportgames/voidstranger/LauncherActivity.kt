@@ -1,19 +1,23 @@
 package io.github.twinportgames.voidstranger
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
-import android.view.View
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import io.github.twinportgames.core.PixelButton
-import io.github.twinportgames.core.PixelLabel
-import io.github.twinportgames.core.PixelStyle
+import android.view.Display
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import io.github.twinportgames.core.CompanionPresentation
+import io.github.twinportgames.core.NativeView
+import io.github.twinportgames.core.Shades
+import io.github.twinportgames.core.wrap
 import io.github.twinportgames.voidstranger.data.DirSource
 import io.github.twinportgames.voidstranger.data.GameFiles
 import io.github.twinportgames.voidstranger.data.ImportException
@@ -25,36 +29,49 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * The app's own start screen (not an Android home launcher: only MAIN/LAUNCHER). First run asks for the user's own Void
- * Stranger install and copies it, verified by size and MD5. After that: Play, save export/import, settings.
+ * The app's own start screen (not an Android home launcher: only MAIN/LAUNCHER), drawn in the game's own style (ADR 0012).
+ * First run asks for the user's own Void Stranger install and copies it, verified by size and MD5. After that the seven actions
+ * are laid out like the game's pause menu, with the game's font and art read from the imported data.win. Before the import only
+ * original pixels are used (the original [io.github.twinportgames.core.VoidFont]). The controller (D-pad, A, B) and touch both work
+ * on the main screen; the companion screen shows the logo and the file status and is never focusable.
  */
 class LauncherActivity : Activity() {
     private lateinit var paths: AppPaths
     private lateinit var settings: Settings
     private val ui = Handler(Looper.getMainLooper())
-    private val style by lazy { PixelStyle.monochrome(resources.displayMetrics.density) }
-    private lateinit var column: LinearLayout
+    private val shades = Shades.MONO
+    private lateinit var mainView: NativeView
+    private var compView: NativeView? = null
+    private var presentation: CompanionPresentation? = null
+    private var look: Look = Look.load(null, shades)
     private var status = ""
     private var busy = false
     private var confirmRemove = false
-    private var showingLicenses = false
-    private lateinit var statusLabel: PixelLabel
+    private var page = Page.MAIN
+    private var sel = 0
+    private var scroll = 0
+    private var licenseLines: List<String> = emptyList()
+    private var licenseRows = 1
+    private var dragY = -1
+    private var navHatY = 0
+
+    private enum class Page { MAIN, IMPORT, SETTINGS, LICENSES }
+    private class Entry(val item: Item, val act: () -> Unit)
+    private enum class Mode { FIRST, DAMAGED, WARN, OK }
+    private var mode = Mode.FIRST
+    private var entries: List<Entry> = emptyList()
+    private var problems: List<String> = emptyList()
+    private var pinMismatch: List<String> = emptyList()
+    private var filesText = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         paths = AppPaths(this)
         settings = Settings(SharedPrefsStore(this))
-        val density = resources.displayMetrics.density
-        column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val p = (24 * density).toInt(); setPadding(p, p, p, p)
-        }
-        val holder = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(column, LinearLayout.LayoutParams((560 * density).toInt(), -2))
-        }
-        setContentView(ScrollView(this).apply { setBackgroundColor(style.bg); isFillViewport = true; addView(holder, -1, -2) })
-        statusLabel = PixelLabel(this, { status }, 1).also { it.applyStyle(style) }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        mainView = NativeView(this, Screens.MAIN_W, Screens.MAIN_H) { bm -> drawMain(bm) }
+        mainView.onTouch = ::mainTouch
+        setContentView(mainView)
         refresh()
         // Only the first intent of this process: an activity recreated later must not replay the debug extras.
         if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
@@ -62,91 +79,168 @@ class LauncherActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
 
+    override fun onStart() { super.onStart(); showCompanion() }
+    override fun onStop() { super.onStop(); presentation?.dismiss(); presentation = null; compView = null }
     override fun onResume() { super.onResume(); refresh() }
 
-    // ---- screen ----
-
-    private fun label(text: String, scale: Int, centered: Boolean = false, bottom: Int = 12) =
-        PixelLabel(this, { text }, scale, centered).also { it.applyStyle(style); column.addView(it, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (bottom * resources.displayMetrics.density).toInt() }) }
-
-    private fun button(text: () -> String, filled: Boolean = false, enabled: Boolean = true, tap: () -> Unit): PixelButton {
-        val b = PixelButton(this, text) { if (!busy) tap() }
-        b.filled = filled; b.textScale = 2; b.applyStyle(style); b.isEnabled = enabled; b.alpha = if (enabled) 1f else 0.4f
-        column.addView(b, LinearLayout.LayoutParams(-1, (60 * resources.displayMetrics.density).toInt()).apply { topMargin = (10 * resources.displayMetrics.density).toInt() })
-        return b
+    private fun showCompanion() {
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val display: Display = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY } ?: return
+        presentation?.dismiss()
+        val p = CompanionPresentation(this, display)
+        val v = NativeView(p.context, Screens.COMP_W, Screens.COMP_H) { bm -> drawCompanion(bm) }
+        p.setContentView(v); p.show()
+        presentation = p; compView = v
     }
 
-    private fun showLicenses() { showingLicenses = true; refresh() }
+    // ---- state ----
 
-    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-    override fun onBackPressed() { if (showingLicenses) { showingLicenses = false; refresh() } else super.onBackPressed() }
+    private fun versionName() = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+
+    private fun redraw() { mainView.redraw(); compView?.redraw() }
+
+    private fun back() {
+        when (page) { Page.MAIN -> {}; else -> { page = Page.MAIN; sel = 0; confirmRemove = false; buildEntries(); redraw() } }
+    }
 
     private fun refresh() {
-        column.removeAllViews()
-        if (showingLicenses) {
-            label("LICENSES", 4, true, 12)
-            val text = try { assets.open("licenses.txt").bufferedReader().use { it.readText() } } catch (e: Exception) { "LICENSE TEXT MISSING FROM THE APP." }
-            val back = button({ "BACK" }, true) { showingLicenses = false; refresh() }
-            column.addView(LicensesView(this, text).also { it.applyStyle(style) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (14 * resources.displayMetrics.density).toInt() })
-            back.requestFocus()
-            return
-        }
-        label("VOID STRANGER", 4, true, 4)
-        label("TWINPORT  V" + (packageManager.getPackageInfo(packageName, 0).versionName ?: ""), 1, true, 20)
         val manifest = paths.readManifest()
-        val problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: emptyList()
-        var first: View? = null
+        problems = manifest?.let { InstallVerifier.quickCheck(it) } ?: emptyList()
         val pin = if (manifest != null && problems.isEmpty()) PinnedBuild.check(manifest.files) else PinnedBuild.Result.Match
-        if (manifest != null && PinnedBuild.needsWarning(pin, manifest.importedAt, settings.versionWarningAcceptedFor)) {
-            // Warn, never block: CONTINUE keeps the files and remembers the answer for this import; CANCEL discards the import.
-            label("DIFFERENT VERSION", 3, true, 12)
-            label(PinnedBuild.WARNING, 2, bottom = 12)
-            label("DIFFERENT FILES: " + (pin as PinnedBuild.Result.Mismatch).files.joinToString(", ").uppercase(), 1, bottom = 8)
-            button({ "CONTINUE" }, true) { settings.versionWarningAcceptedFor = manifest.importedAt; refresh() }.also { first = it }
-            button({ "CANCEL" }) { removeData(); setStatus("IMPORT CANCELLED. THE FILES WERE REMOVED; SAVES WERE KEPT.") }
-            val gap = (14 * resources.displayMetrics.density).toInt()
-            (statusLabel.parent as? android.view.ViewGroup)?.removeView(statusLabel)
-            column.addView(statusLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
-            statusLabel.update()
-            first?.requestFocus()
-            return
+        pinMismatch = (pin as? PinnedBuild.Result.Mismatch)?.files ?: emptyList()
+        mode = when {
+            manifest == null -> Mode.FIRST
+            problems.isNotEmpty() -> Mode.DAMAGED
+            PinnedBuild.needsWarning(pin, manifest.importedAt, settings.versionWarningAcceptedFor) -> Mode.WARN
+            else -> Mode.OK
         }
-        when {
-            manifest == null -> {
-                label("FIRST RUN\nChoose your Void Stranger game folder, or a .zip of it, from your PC copy. Every file is checked after copying.", 1, bottom = 8)
-                first = button({ "IMPORT FOLDER" }, true) { pickFolder() }
-                button({ "IMPORT ZIP" }) { pickZip() }
-                button({ "IMPORT SAVES" }) { pickSaveImport() }
-            }
-            problems.isNotEmpty() -> {
-                label("GAME DATA DAMAGED\n" + problems.joinToString("\n").uppercase() + "\nIMPORT AGAIN FROM YOUR OWN INSTALL.", 1, bottom = 8)
-                first = button({ "IMPORT FOLDER" }, true) { pickFolder() }
-                button({ "IMPORT ZIP" }) { pickZip() }
-                button({ "REMOVE GAME DATA" }) { removeData() }
-            }
-            else -> {
-                val mb = manifest.files.sumOf { it.size } / (1024 * 1024)
-                label("${manifest.files.size} FILES, $mb MB ON ${if (manifest.onSd) "SD CARD" else "INTERNAL STORAGE"}", 1, bottom = 4)
-                if (pin is PinnedBuild.Result.Mismatch) label("NOT VOID STRANGER ${PinnedBuild.VERSION} (YOU CHOSE TO CONTINUE)", 1, bottom = 4)
-                first = button({ "PLAY" }, true) { startActivity(Intent(this, GameActivity::class.java)) }
-                button({ "VERIFY FILES" }) { verify() }
-                button({ "EXPORT SAVES" }) { exportSaves() }
-                button({ "IMPORT SAVES" }) { pickSaveImport() }
-                button({ "TOUCH CONTROLS: ${settings.touchControls.label.uppercase()}" }) { settings.touchControls = settings.touchControls.next(); refresh() }
-                button({ "FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}" }) { settings.fpsCounter = !settings.fpsCounter; refresh() }
-                button({ "IMPORT AGAIN" }) { pickFolder() }
-                button({ if (confirmRemove) "TAP AGAIN: DELETE GAME DATA" else "REMOVE GAME DATA" }) { if (confirmRemove) removeData() else { confirmRemove = true; refresh() } }
-            }
-        }
-        button({ "LICENSES" }) { showLicenses() }
-        val gap = (14 * resources.displayMetrics.density).toInt()
-        (statusLabel.parent as? android.view.ViewGroup)?.removeView(statusLabel)
-        column.addView(statusLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
-        statusLabel.update()
-        first?.requestFocus()
+        filesText = if (manifest != null) "${manifest.files.size} files  ${manifest.files.sumOf { it.size } / (1024 * 1024)} MB on ${if (manifest.onSd) "SD card" else "internal storage"}" else ""
+        look = Look.load(if (manifest != null && problems.isEmpty()) File(manifest.dir, "data.win").path else null, shades)
+        buildEntries()
+        if (page == Page.LICENSES) loadLicenses()
+        redraw()
     }
 
-    private fun setStatus(text: String) { status = text; statusLabel.update() }
+    private fun buildEntries() {
+        val l = ArrayList<Entry>()
+        fun add(label: String, enabled: Boolean = true, act: () -> Unit) { l += Entry(Item(label, enabled), { if (!busy && enabled) act() }) }
+        val manifest = paths.readManifest()
+        when (mode) {
+            Mode.FIRST -> { add("IMPORT FOLDER") { pickFolder() }; add("IMPORT ZIP") { pickZip() }; add("IMPORT SAVES") { pickSaveImport() }; add("LICENSES") { openLicenses() } }
+            Mode.DAMAGED -> { add("IMPORT FOLDER") { pickFolder() }; add("IMPORT ZIP") { pickZip() }; add("REMOVE GAME DATA") { removeData() }; add("LICENSES") { openLicenses() } }
+            Mode.WARN -> {
+                // Warn, never block: CONTINUE keeps the files and remembers the answer for this import; CANCEL discards the import.
+                add("CONTINUE") { settings.versionWarningAcceptedFor = manifest!!.importedAt; refresh() }
+                add("CANCEL") { removeData(); setStatus("IMPORT CANCELLED. THE FILES WERE REMOVED; SAVES WERE KEPT.") }
+            }
+            Mode.OK -> when (page) {
+                Page.MAIN -> {
+                    add("PLAY") { startActivity(Intent(this, GameActivity::class.java)) }
+                    add("IMPORT") { page = Page.IMPORT; sel = 0; buildEntries(); redraw() }
+                    add("VERIFY FILES") { verify() }
+                    add("EXPORT SAVES") { exportSaves() }
+                    add("IMPORT SAVES") { pickSaveImport() }
+                    add("SETTINGS") { page = Page.SETTINGS; sel = 0; confirmRemove = false; buildEntries(); redraw() }
+                    add("LICENSES") { openLicenses() }
+                }
+                Page.IMPORT -> { add("IMPORT FOLDER") { pickFolder() }; add("IMPORT ZIP") { pickZip() }; add("BACK") { back() } }
+                Page.SETTINGS -> {
+                    add("TOUCH CONTROLS: ${settings.touchControls.label.uppercase()}") { settings.touchControls = settings.touchControls.next(); buildEntries(); redraw() }
+                    add("FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}") { settings.fpsCounter = !settings.fpsCounter; buildEntries(); redraw() }
+                    add(if (confirmRemove) "TAP AGAIN: DELETE" else "REMOVE GAME DATA") { if (confirmRemove) removeData() else { confirmRemove = true; buildEntries(); redraw() } }
+                    add("BACK") { back() }
+                }
+                Page.LICENSES -> {}
+            }
+        }
+        if (mode == Mode.OK && page == Page.SETTINGS && sel >= l.size) sel = 0
+        entries = l
+        if (sel >= entries.size) sel = 0
+    }
+
+    private fun openLicenses() { page = Page.LICENSES; scroll = 0; loadLicenses(); redraw() }
+
+    private fun loadLicenses() {
+        val text = try { assets.open("licenses.txt").bufferedReader().use { it.readText() } } catch (e: Exception) { "LICENSE TEXT MISSING FROM THE APP." }
+        licenseLines = look.font.wrap(text, 210)
+    }
+
+    // ---- drawing ----
+
+    private fun shortStatus(): String? = status.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }?.let { if (it.length > 28) it.take(27) + "." else it }
+
+    private fun drawMain(bm: io.github.twinportgames.core.NativeBitmap) {
+        if (page == Page.LICENSES) {
+            licenseRows = Screens.textPage(bm, look, "LICENSES", licenseLines, scroll, "B: BACK"); return
+        }
+        val items = entries.map { it.item }
+        if (look.art == null) Screens.buttons(bm, look, "VOID STRANGER", "TWINPORT ${versionName()}" + if (mode == Mode.FIRST) " - FIRST RUN" else "", items, sel,
+            if (mode == Mode.FIRST) "COPY YOUR OWN VOID STRANGER FOLDER TO THIS DEVICE, THEN PICK IT." else "THE GAME FILES NEED IMPORTING AGAIN.", shortStatus()?.uppercase())
+        else Screens.menu(bm, look, items, sel, shortStatus())
+    }
+
+    private fun drawCompanion(bm: io.github.twinportgames.core.NativeBitmap) {
+        when {
+            mode == Mode.FIRST -> Screens.importCompanion(bm, look, status.ifBlank { null }?.uppercase())
+            mode == Mode.DAMAGED -> Screens.importCompanion(bm, look, ("GAME DATA DAMAGED\n" + problems.joinToString("\n") + "\nIMPORT AGAIN FROM YOUR OWN INSTALL." + if (status.isNotBlank()) "\n$status" else "").uppercase())
+            mode == Mode.WARN -> Screens.launcherCompanion(bm, look, "version check", filesText, PinnedBuild.WARNING + "\n" + pinMismatch.joinToString(", "), "different version")
+            else -> Screens.launcherCompanion(bm, look, "version ${PinnedBuild.VERSION}", filesText, status.ifBlank { null },
+                if (pinMismatch.isNotEmpty()) "not version ${PinnedBuild.VERSION}" else if (busy) "working..." else "files verified")
+        }
+    }
+
+    // ---- input ----
+
+    private fun move(d: Int) {
+        if (busy) return
+        if (page == Page.LICENSES) { scroll = (scroll + d * 3).coerceIn(0, maxOf(0, licenseLines.size - licenseRows)); mainView.redraw(); return }
+        if (entries.isNotEmpty()) { sel = ((sel + d) % entries.size + entries.size) % entries.size; mainView.redraw() }
+    }
+
+    private fun mainTouch(action: Int, x: Int, y: Int): Boolean {
+        if (page == Page.LICENSES) {
+            when (action) {
+                MotionEvent.ACTION_DOWN -> dragY = y
+                MotionEvent.ACTION_MOVE -> if (dragY >= 0 && Math.abs(y - dragY) >= 6) { move(if (y < dragY) 1 else -1); dragY = y }
+                MotionEvent.ACTION_UP -> { if (dragY >= 0 && y >= 124 && Math.abs(y - dragY) < 6) back(); dragY = -1 }
+            }
+            return true
+        }
+        if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_DOWN) return true
+        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size)
+        val h = hits.firstOrNull { it.contains(x, y) } ?: return true
+        val i = h.id.toInt()
+        if (action == MotionEvent.ACTION_DOWN) { sel = i; mainView.redraw() } else if (sel == i) entries[i].act()
+        return true
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 || e.action == KeyEvent.ACTION_DOWN && (e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> { move(-1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { move(1); return true }
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> { if (page != Page.LICENSES && !busy) entries.getOrNull(sel)?.act?.invoke(); return true }
+                KeyEvent.KEYCODE_BUTTON_B -> { if (page != Page.MAIN) back(); return true }
+            }
+        }
+        if (e.keyCode == KeyEvent.KEYCODE_BUTTON_A || e.keyCode == KeyEvent.KEYCODE_BUTTON_B || e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true
+        return super.dispatchKeyEvent(e)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+            val y = ev.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_Y) else it }
+            val dir = if (y > 0.6f) 1 else if (y < -0.6f) -1 else 0
+            if (dir != navHatY) { navHatY = dir; if (dir != 0) move(dir) }
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() { if (page != Page.MAIN) back() else super.onBackPressed() }
+
+    private fun setStatus(text: String) { status = text; redraw() }
 
     // ---- import ----
 

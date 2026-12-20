@@ -1,0 +1,39 @@
+From 9a5b861a0b09991afd72ba70a46acf4d9f5483a8 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 21:06:55 +0100
+Subject: [PATCH 11/12] runner: find a legacy tile's layer element from the
+ previous match (the full scan per tile was quadratic)
+
+---
+ src/runner.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/runner.c b/src/runner.c
+index 79f1121..1933568 100644
+--- a/src/runner.c
++++ b/src/runner.c
+@@ -1113,15 +1113,20 @@ void Runner_draw(Runner* runner) {
+             if (parsedLayer != nullptr && parsedLayer->type == RoomLayerType_Assets) {
+                 RoomLayerAssetsData* data = parsedLayer->assetsData;
+                 size_t tileElementCount = arrlenu(runtimeLayer->elements);
++                // Twinport: the matching element of each legacy tile is almost always the one after the previous match, so scan from there
++                // (a full scan per tile is quadratic: UFO 50's Barbuta has thousands of tiles and lost half its frame rate to it).
++                size_t tileElementHint = 0;
+                 repeat(data->legacyTileCount, j) {
+                     if (runner->renderer != nullptr) {
+                         RoomTile* tile = &data->legacyTiles[j];
+                         // Find the matching RuntimeLayerElement so we can honor per-element visibility
+                         RuntimeLayerElement* tileEl = nullptr;
+-                        repeat(tileElementCount, k) {
++                        repeat(tileElementCount, scan) {
++                            size_t k = (tileElementHint + (size_t) scan) % tileElementCount;
+                             RuntimeLayerElement* candidate = &runtimeLayer->elements[k];
+                             if (candidate->type == RuntimeLayerElementType_Tile && candidate->tileElement == tile) {
+                                 tileEl = candidate;
++                                tileElementHint = k + 1;
+                                 break;
+                             }
+                         }
+-- 
+2.50.1 (Apple Git-155)
+

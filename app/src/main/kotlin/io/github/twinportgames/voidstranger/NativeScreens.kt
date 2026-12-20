@@ -1,0 +1,148 @@
+package io.github.twinportgames.voidstranger
+
+import io.github.twinportgames.core.Hit
+import io.github.twinportgames.core.NativeBitmap
+import io.github.twinportgames.core.NativeFont
+import io.github.twinportgames.core.NativeImage
+import io.github.twinportgames.core.Shades
+import io.github.twinportgames.core.VoidFont
+import io.github.twinportgames.core.drawCentered
+import io.github.twinportgames.core.drawRight
+import io.github.twinportgames.core.wrap
+
+/** What a screen is drawn with. [art] is null before the game files are imported: then only original pixels are used (ADR 0012). */
+class Look(val font: NativeFont, val shades: Shades, val art: Art?) {
+    class Art(val girl: NativeImage?, val diamond: NativeImage?, val title: NativeImage?, val arrowLeft: NativeImage?, val arrowRight: NativeImage?)
+
+    companion object {
+        /** The look with the game's font and art when data.win opens, else the original font and none. */
+        fun load(dataWin: String?, shades: Shades): Look {
+            val font = if (dataWin != null && GameArt.open(dataWin)) GameArt.font(GameArt.TEXT_FONT) else null
+            if (font == null) return Look(VoidFont, shades, null)
+            return Look(font, shades, Art(
+                GameArt.sprite("spr_menu_continue", 3), GameArt.sprite("spr_menu_page_icon_a", 9), GameArt.sprite("spr_title_voidstranger", 0),
+                GameArt.sprite("spr_button_prompts", 1), GameArt.sprite("spr_button_prompts", 3),
+            ))
+        }
+    }
+}
+
+class Item(val label: String, val enabled: Boolean = true)
+
+/** The launcher, pre-import and pause screens: layout and drawing on the main 224 x 144 canvas and the companion 256 x 192 canvas. */
+object Screens {
+    const val MAIN_W = 224
+    const val MAIN_H = 144
+    const val COMP_W = 256
+    const val COMP_H = 192
+    const val VERSION_TAG = "twinport 0.1"
+
+    // ---- the game's pause-menu layout (main canvas) ----
+
+    const val ROW_H = 16
+    private const val ROW_TOP = 10
+    private const val RIGHT_EDGE = 108
+
+    fun menuHits(count: Int): List<Hit> = List(count) { Hit(0, ROW_TOP - 2 + it * ROW_H, 112, ROW_H, it.toString()) }
+
+    /** Items right-aligned in a column on the left, the game's menu picture on the right, the page diamond bottom left. */
+    fun menu(bm: NativeBitmap, look: Look, items: List<Item>, selected: Int, status: String?) {
+        val s = look.shades
+        bm.clear(s.bg)
+        look.art?.girl?.let { bm.blit(it, 112, 0, s) }
+        items.forEachIndexed { i, it ->
+            look.font.drawRight(bm, RIGHT_EDGE, ROW_TOP + i * ROW_H, it.label, if (i == selected && it.enabled) s.ink else s.dim)
+        }
+        look.art?.diamond?.let { bm.blit(it, 4, 134, s) }
+        look.font.drawRight(bm, 220, 128, status ?: VERSION_TAG, s.dim)
+    }
+
+    // ---- the original-pixels screen (before the game files exist, or when they are damaged) ----
+
+    private const val BTN_X = 14
+    private const val BTN_W = 124
+    private const val BTN_TOP = 40
+    private const val BTN_STEP = 14
+    private const val BTN_H = 12
+
+    fun buttonHits(count: Int): List<Hit> = List(count) { Hit(BTN_X, BTN_TOP + it * BTN_STEP, BTN_W, BTN_H, it.toString()) }
+
+    fun ownFrame(bm: NativeBitmap, s: Shades) {
+        val dark = mix(s.dim, s.bg)
+        for (y in 0 until bm.h) for (x in 0 until bm.w) {
+            val e = minOf(x, y, bm.w - 1 - x, bm.h - 1 - y)
+            if (e < 6 && (x + y) % 2 == 0 && (e == 1 || e == 2 || e == 4)) bm.put(x, y, if (e != 4) s.dim else dark)
+        }
+    }
+
+    private fun mix(a: Int, b: Int): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) + ((b shr sh) and 0xFF)) / 2
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
+    /** Our own emblem: a dithered ring. */
+    fun ownEmblem(bm: NativeBitmap, s: Shades, cx: Int, cy: Int, r: Int) {
+        for (y in cy - r..cy + r) for (x in cx - r..cx + r) {
+            val d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+            if (d <= r * r && d >= (r - 7) * (r - 7) && ((x + y) % 2 == 0 || d >= (r - 3) * (r - 3))) bm.put(x, y, if (d >= (r - 3) * (r - 3)) s.ink else s.dim)
+        }
+    }
+
+    fun buttons(bm: NativeBitmap, look: Look, heading: String, sub: String, items: List<Item>, selected: Int, note: String, status: String?) {
+        val s = look.shades; val f = look.font
+        bm.clear(s.bg); ownFrame(bm, s); ownEmblem(bm, s, 180, 64, 30)
+        f.draw(bm, 14, 14, heading, s.ink); f.draw(bm, 15, 14, heading, s.ink)
+        f.draw(bm, 14, 27, sub, s.dim)
+        items.forEachIndexed { i, it ->
+            val y = BTN_TOP + i * BTN_STEP
+            if (i == selected) { bm.rect(BTN_X, y, BTN_W, BTN_H, s.ink); f.draw(bm, BTN_X + 6, y + 2, it.label, s.bg) }
+            else { bm.brackets(BTN_X, y, BTN_W, BTN_H, s.dim, 3); f.draw(bm, BTN_X + 6, y + 2, it.label, if (it.enabled) s.ink else s.dim) }
+        }
+        f.wrap(status ?: note, 196).take(3).forEachIndexed { i, l -> f.draw(bm, 14, 104 + i * 10, l, s.mid) }
+    }
+
+    /** The first-run steps (companion canvas), original pixels only. */
+    fun importCompanion(bm: NativeBitmap, look: Look, status: String?) {
+        val s = look.shades; val f = look.font
+        bm.clear(s.bg); ownFrame(bm, s)
+        f.draw(bm, 14, 14, "BEFORE YOU PLAY", s.ink); f.draw(bm, 15, 14, "BEFORE YOU PLAY", s.ink)
+        val body = status ?: ("1 BUY VOID STRANGER ON STEAM\n2 COPY ITS FOLDER, OR A ZIP OF IT, TO THIS DEVICE\n3 TAP IMPORT FOLDER OR IMPORT ZIP\n" +
+            "4 EVERY FILE IS CHECKED WHILE IT COPIES\n\nNEEDED: DATA.WIN, OPTIONS.INI, AUDIOGROUP1.DAT, AUDIOGROUP2.DAT, VOIDSTRANGER_DATA.CSV\nTESTED WITH VERSION 1.1.3")
+        var y = 32
+        for (l in f.wrap(body, 228)) { if (y > 160) break; f.draw(bm, 14, y, l, s.mid); y += 11 }
+        bar(bm, look, "NO GAME DATA IS INCLUDED IN THIS APP")
+    }
+
+    // ---- the launcher companion (idle: logo and file status) ----
+
+    fun bar(bm: NativeBitmap, look: Look, text: String) {
+        val s = look.shades
+        bm.rect(0, 174, COMP_W, 18, s.ink)
+        look.font.drawCentered(bm, COMP_W / 2, 176, text, s.bg)
+    }
+
+    fun launcherCompanion(bm: NativeBitmap, look: Look, version: String, files: String, body: String?, barText: String) {
+        val s = look.shades; val f = look.font
+        bm.clear(s.bg)
+        look.art?.title?.let { bm.blit(it, (COMP_W - it.w) / 2, 40, s) }
+        f.drawCentered(bm, COMP_W / 2, 84, version, s.mid)
+        f.drawCentered(bm, COMP_W / 2, 100, files, s.dim)
+        if (body != null) {
+            var y = 122
+            for (l in f.wrap(body, 232)) { if (y > 166) break; f.drawCentered(bm, COMP_W / 2, y, l, s.mid); y += 13 }
+        }
+        bar(bm, look, barText)
+    }
+
+    /** A scrolling text page on the main canvas (the licences). Returns the number of visible rows. */
+    fun textPage(bm: NativeBitmap, look: Look, title: String, lines: List<String>, scroll: Int, hint: String): Int {
+        val s = look.shades; val f = look.font
+        bm.clear(s.bg)
+        f.drawCentered(bm, MAIN_W / 2, 2, title, s.ink)
+        val step = f.lineHeight + 1
+        val rows = (MAIN_H - 30) / step
+        for (i in 0 until rows) lines.getOrNull(scroll + i)?.let { f.draw(bm, 6, 18 + i * step, it, s.mid) }
+        f.drawRight(bm, 220, 128, hint, s.dim)
+        return rows
+    }
+}

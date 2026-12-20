@@ -25,6 +25,7 @@ android {
             cmake {
                 arguments += listOf(
                     "-DPLATFORM=android",
+                    "-DCMAKE_BUILD_TYPE=Release",
                     "-DENABLE_MODERN_GL=ON",
                     "-DENABLE_LEGACY_GL=OFF",
                     "-DAUDIO_BACKEND=miniaudio",

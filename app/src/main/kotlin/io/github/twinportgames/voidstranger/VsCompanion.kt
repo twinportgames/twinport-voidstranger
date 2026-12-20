@@ -1,137 +1,395 @@
 package io.github.twinportgames.voidstranger
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import io.github.twinportgames.core.DitherBar
-import io.github.twinportgames.core.NotebookHooks
-import io.github.twinportgames.core.NotebookView
-import io.github.twinportgames.core.PixelButton
-import io.github.twinportgames.core.PixelLabel
-import io.github.twinportgames.core.PixelStyle
+import io.github.twinportgames.core.Hit
+import io.github.twinportgames.core.NativeBitmap
+import io.github.twinportgames.core.NativeImage
+import io.github.twinportgames.core.NativeView
+import io.github.twinportgames.core.Notebook
+import io.github.twinportgames.core.NotebookPage
+import io.github.twinportgames.core.NotebookPalette
+import io.github.twinportgames.core.NotebookStore
+import io.github.twinportgames.core.PageRender
+import io.github.twinportgames.core.Shades
+import io.github.twinportgames.core.Stroke
+import io.github.twinportgames.core.TextNote
+import io.github.twinportgames.core.drawCentered
+import io.github.twinportgames.core.drawRight
 import io.github.twinportgames.voidstranger.engine.RunnerSnapshot
 import java.io.File
+import java.util.concurrent.Executors
 
 /** What the companion screen may ask of the game activity. */
 interface CompanionHost {
-    /** True on the roomy companion screen, false in the narrow single-screen drawer. */
+    /** True on the roomy companion screen (the game's HUD row is moved here), false in the narrow single-screen drawer. */
     val wide: Boolean
     fun pressPause()
     fun notesDir(): File
+    fun dataWinPath(): String?
     fun fpsEnabled(): Boolean
     fun setFpsEnabled(enabled: Boolean)
-    /** Captures the game screen as the player sees it (for notebook snapshots); null on failure. */
-    fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit)
+    /** The game picture as the player sees it, the 224 x 128 playfield at its own pixel size; null on failure. */
+    fun captureGame(onResult: (NativeImage?) -> Unit)
 }
 
 /**
- * The companion screen in Void Stranger's style (ADR 0012): black and white, hard pixels, no system chrome.
- * v0.1 content: the paged notebook (pages tagged with the floor), the floor tracker, an FPS counter and a touch PAUSE button.
- *
- * Floor tracker: shows only the floor counter the game itself draws in its HUD (ds_player_info cell 1,2 of obj_inventory,
- * read through the runner). When the game has no floor (title, menus) it shows nothing. Nothing else about the floor
- * (names, totals, what lies ahead) is read or shown (ADR 0012). Room names are never exposed.
+ * The companion screen in Void Stranger's own style (ADR 0012): one 256 x 192 canvas drawn in the game's pixels and font, scaled by
+ * a whole number. On the second display it carries the game's HUD row (VOID, locusts, floor), moved off the main picture: the
+ * pixels are the game's own, captured by the engine (patch 0012). It shows the paged notebook (a page is the 224 x 128 playfield, a
+ * SHOT is one to one), PAUSE and the FPS counter. It shows nothing the game's HUD is not showing (title, menus and cutscenes
+ * leave the HUD row blank and pages get no floor tag). Room names are never read.
+ * Touch only (ADR 0015); the one exception is the soft keyboard while a note is typed.
  */
 class VsCompanion(context: Context, private val host: CompanionHost) {
-    private val density = context.resources.displayMetrics.density
-    private var style = PixelStyle.monochrome(density)
-    private val skins = mutableListOf<(PixelStyle) -> Unit>()
+    private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private var shades = Shades.MONO
     private var paletteKey = ""
-    private val restyle = mutableListOf<(PixelStyle) -> Unit>()
+    private var look = Look.load(host.dataWinPath(), shades)
+    private val notebook: Notebook = NotebookStore.load(host.notesDir())
+    private var closed = false
 
-    private val hooks = object : NotebookHooks {
-        override val dir: File get() = host.notesDir()
-        /** The floor, only while the game shows one (ADR 0012). */
-        override fun pageTag(): String? = if (floor >= 0) "FLOOR $floor" else null
-        override fun captureTopScreen(onResult: (android.graphics.Bitmap?) -> Unit) = host.captureTopScreen(onResult)
-    }
-    /** The root of the companion screen: the notebook adds its edit layer here so it covers the whole screen. */
-    private val root = android.widget.FrameLayout(context)
-    private val notebook = NotebookView(context, hooks, overlayHost = { root })
-    private val floorLabel = PixelLabel(context, { if (floor >= 0) "FLOOR $floor" else "" }, 1)
-    private var locust: String? = null
-    private val locustLabel = PixelLabel(context, { "LOCUSTS ${locust ?: ""}" }, 1)
-    private val fpsLabel = PixelLabel(context, { if (host.fpsEnabled()) "$fps FPS" else "" }, 1)
-    private val pauseButton = PixelButton(context, { "PAUSE" }) { host.pressPause() }.also { it.textScale = 3 }
-    private val fpsButton: PixelButton
     private var floor = -1
+    private var hudShown = false
+    private var hudImage: NativeImage? = null
     private var fps = 0
+    private var pauseVisible = true
+    private var drawerOpen = false
 
-    val view: View
+    private enum class Mode { BROWSE, EDIT }
+    private enum class Tool { PEN, ERASER, WRITE }
+    private var mode = Mode.BROWSE
+    private var tool = Tool.PEN
+    private var colorIdx = 0
+    private var pageMenu = false
+    private var deleteArmed = false
+    private var flashText: String? = null
+    private var pressed: String? = null
+
+    private var snap: NativeImage? = null
+    private var inkBase: NativeImage? = null
+    private var live: MutableList<Float>? = null
+
+    // text editing
+    private val edit = EditText(context)
+    private var editActive = false
+    private var editNote: TextNote? = null
+    private var editAt = floatArrayOf(0f, 0f)
+
     /** Called when the palette of the game changed. */
-    var onStyleChanged: ((PixelStyle) -> Unit)? = null
+    var onStyleChanged: ((Shades) -> Unit)? = null
+
+    private val nativeView = NativeView(context, Screens.COMP_W, Screens.COMP_H) { bm -> draw(bm) }
+    private val root = FrameLayout(context)
+    val view: View get() = root
 
     init {
-        fun button(label: () -> String, scale: Int = 2, filled: Boolean = false, tap: () -> Unit) =
-            PixelButton(context, label, tap).also { it.filled = filled; it.textScale = scale }
-        fpsButton = button({ if (host.fpsEnabled()) "FPS: ON" else "FPS: OFF" }) { host.setFpsEnabled(!host.fpsEnabled()); refreshText() }
-        val bar = DitherBar(context)
-        val bar2 = DitherBar(context)
-
-        val pad = (10 * density).toInt()
-        fun cell(v: View, weight: Float = 1f) = LinearLayout.LayoutParams(0, (48 * density).toInt(), weight).apply { setMargins(pad / 2, 0, pad / 2, 0) }
-
-        val row2 by lazy { LinearLayout(context).apply {
-            addView(pauseButton, cell(pauseButton, 1.4f)); addView(fpsButton, cell(fpsButton))
-        } }
-        // One small status strip on top (floor, locusts, fps), the notebook takes the rest, then the buttons.
-        val status = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            addView(floorLabel)
-            addView(locustLabel, LinearLayout.LayoutParams(-2, -2).apply { marginStart = pad * 2 })
-            addView(android.view.View(context), LinearLayout.LayoutParams(0, 0, 1f))
-            addView(fpsLabel)
+        edit.apply {
+            setSingleLine(false); imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+            alpha = 0.02f; visibility = View.GONE
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) { nativeView.redraw() }
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
         }
-        val col = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            addView(status, LinearLayout.LayoutParams(-1, (30 * density).toInt()))
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad / 2; bottomMargin = pad / 2 })
-            addView(notebook, if (host.wide) LinearLayout.LayoutParams(-1, 0, 1f) else LinearLayout.LayoutParams(-1, (440 * density).toInt()))
-            addView(bar2, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad / 2; bottomMargin = pad / 2 })
-            addView(row2, LinearLayout.LayoutParams(-1, -2))
-        }
-        root.addView(if (host.wide) col else android.widget.ScrollView(context).also { it.addView(col) }, android.widget.FrameLayout.LayoutParams(-1, -1))
-        view = root
-        view.setBackgroundColor(style.bg)
-        skins += listOf<(PixelStyle) -> Unit>(
-            floorLabel::applyStyle, locustLabel::applyStyle, fpsLabel::applyStyle, pauseButton::applyStyle,
-            fpsButton::applyStyle, bar::applyStyle, bar2::applyStyle, { s -> notebook.applyStyle(s) },
-            { view.setBackgroundColor(it.bg) },
-        )
-        skins.forEach { it(style) }
+        root.addView(nativeView, FrameLayout.LayoutParams(-1, -1))
+        root.addView(edit, FrameLayout.LayoutParams(4, 4))
+        nativeView.onTouch = ::touch
+        loadLayers()
+        nativeView.redraw()
     }
 
-    /** Called about every 400 ms with the latest values the render thread published. */
+    // ---- snapshot from the runner (about every 150 ms) ----
+
     fun onSnapshot(s: RunnerSnapshot) {
-        // Follow the colour selection of the game, live (ADR 0012).
-        val paletteNow = s.palette.joinToString(",")
-        if (paletteNow != paletteKey) {
-            paletteKey = paletteNow
-            PixelStyle.fromPalette(s.palette, density)?.let { st -> style = st; skins.forEach { it(st) }; onStyleChanged?.invoke(st) }
-        }
+        val sh = Shades.fromPalette(s.palette)
+        val key = s.palette.joinToString(",")
+        var dirty = false
+        if (key != paletteKey && sh != null) { paletteKey = key; shades = sh; look = Look.load(host.dataWinPath(), shades); onStyleChanged?.invoke(sh); dirty = true }
         // Nothing is shown unless the game's own HUD exists right now (ADR 0012): not at the title, in menus or in cutscenes.
         val hud = VsProbes.hudVisible(s.presence)
-        locust = if (hud) VsProbes.locustText(s.probeValues) else null
         val raw = if (hud) s.probeValues.getOrNull(VsProbes.FLOOR) ?: Double.NaN else Double.NaN
         val newFloor = if (raw.isNaN() || raw < 0) -1 else raw.toInt()
-        floor = newFloor
-        fps = s.fps
-        refreshText()
+        val img = if (hud && host.wide) s.hud?.let(NativeImage::fromHostRgba)?.let { if (it.h >= 16) NativeImage(it.w, 16, it.pixels.copyOfRange((it.h - 16) * it.w, it.h * it.w)) else null } else null
+        val hudKey = hud && host.wide
+        if (newFloor != floor || hudKey != hudShown || fps != s.fps || img?.pixels?.contentHashCode() != hudImage?.pixels?.contentHashCode()) dirty = true
+        floor = newFloor; hudShown = hudKey; hudImage = img; fps = s.fps
+        if (dirty && !closed) nativeView.redraw()
     }
 
-    private fun refreshText() { locustLabel.visibility = if (locust != null) View.VISIBLE else View.GONE; locustLabel.update(); floorLabel.update(); fpsLabel.update(); fpsButton.update() }
+    fun setTouchButtonsVisible(visible: Boolean) { if (pauseVisible != visible) { pauseVisible = visible; nativeView.redraw() } }
 
-    fun setTouchButtonsVisible(visible: Boolean) { pauseButton.visibility = if (visible) View.VISIBLE else View.INVISIBLE }
+    /** True while a note is being typed: soft-keyboard keys must not reach the game. */
+    val isTextEditing: Boolean get() = editActive
 
-    /** True while the notebook text field is open: soft-keyboard keys must not reach the game. */
-    val isTextEditing: Boolean get() = notebook.isTextEditing
+    fun setDrawerOpen(open: Boolean) { drawerOpen = open }
 
-    fun save() = notebook.save()
-    fun close() = notebook.close()
-    fun setDrawerOpen(open: Boolean) = notebook.setDrawerOpen(open)
+    private fun floorTag(): String? = if (floor >= 0) "B%03d".format(floor) else null
 
+    // ---- notebook ----
 
+    private fun page(): NotebookPage? = notebook.current
+
+    private fun ensurePage(): NotebookPage = notebook.current ?: addPage()
+
+    private fun addPage(): NotebookPage {
+        commitEdit()
+        val p = notebook.addPage(floorTag()); p.native = true
+        loadLayers(); changed(); return p
+    }
+
+    private fun loadLayers() {
+        val p = page()
+        snap = if (p != null && p.hasSnapshot) readImage(File(host.notesDir(), p.snapshotFile)) else null
+        inkBase = if (p != null && p.hasInkBase) readImage(File(host.notesDir(), p.inkFile)) else null
+    }
+
+    private fun readImage(f: File): NativeImage? {
+        val b = BitmapFactory.decodeFile(f.path) ?: return null
+        val px = IntArray(b.width * b.height); b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        val out = NativeImage(b.width, b.height, px); b.recycle(); return out
+    }
+
+    private fun flip(d: Int) { commitEdit(); pageMenu = false; if (notebook.flip(d)) { loadLayers(); changed() } }
+
+    private fun deletePage() {
+        val gone = notebook.deleteCurrent() ?: return
+        pageMenu = false; deleteArmed = false
+        loadLayers(); changed(); flash("DELETED " + (gone.tag ?: ""))
+    }
+
+    private fun flash(msg: String) { flashText = msg; nativeView.redraw(); handler.postDelayed({ flashText = null; if (!closed) nativeView.redraw() }, 1500) }
+
+    private val saveRun = Runnable { save() }
+    private fun changed() { nativeView.redraw(); handler.removeCallbacks(saveRun); handler.postDelayed(saveRun, 600) }
+
+    fun save() {
+        if (closed) return
+        commitEdit()
+        handler.removeCallbacks(saveRun)
+        val json = notebook.toJson().toString(); val ref = notebook.referencedFiles()
+        io.execute { try { NotebookStore.write(host.notesDir(), json, ref) } catch (_: Exception) {} }
+    }
+
+    fun close() {
+        if (closed) return
+        save(); closed = true
+        handler.removeCallbacksAndMessages(null)
+        io.shutdown()
+    }
+
+    // ---- SHOT ----
+
+    private fun shot() {
+        commitEdit()
+        val p = ensurePage()
+        host.captureGame { img ->
+            if (closed) return@captureGame
+            if (img == null) { flash("SHOT FAILED"); return@captureGame }
+            p.hasSnapshot = true
+            val bmp = Bitmap.createBitmap(img.pixels, img.w, img.h, Bitmap.Config.ARGB_8888)
+            io.execute { try { File(host.notesDir(), p.snapshotFile).also { host.notesDir().mkdirs() }.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) {} }
+            if (page() === p) snap = img
+            flash("SHOT"); changed()
+        }
+    }
+
+    // ---- text ----
+
+    private fun beginEdit(note: TextNote?, nx: Float, ny: Float) {
+        commitEdit()
+        editActive = true; editNote = note; editAt = floatArrayOf(nx, ny)
+        edit.setText(note?.text ?: ""); edit.visibility = View.VISIBLE
+        edit.requestFocus(); edit.setSelection(edit.text.length)
+        (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        nativeView.redraw()
+    }
+
+    private fun commitEdit() {
+        if (!editActive) return
+        editActive = false
+        val txt = edit.text.toString().trim()
+        val note = editNote
+        edit.visibility = View.GONE
+        (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(edit.windowToken, 0)
+        val p = page()
+        if (p != null) {
+            if (note != null) { if (txt.isEmpty()) p.texts.remove(note) else note.text = txt }
+            else if (txt.isNotEmpty()) p.texts.add(TextNote(editAt[0], editAt[1], txt, inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]))
+        }
+        editNote = null; changed()
+    }
+
+    private fun noteAt(p: NotebookPage, x: Int, y: Int): TextNote? = p.texts.lastOrNull { n ->
+        val at = PageRender.toPage(p, n.x, n.y)
+        x in at[0] - 1..at[0] + look.font.width(n.text) + 2 && y in at[1]..at[1] + look.font.lineHeight * (n.text.count { it == '\n' } + 1) + 1
+    }
+
+    private fun inkColors(): List<Int> = NotebookPalette.derive(shades.bg, shades.ink)
+
+    // ---- layout (canvas pixels) ----
+
+    private val pageX = 16; private val pageY = 20
+    private fun pageRect() = Hit(pageX, pageY, PageRender.W, PageRender.H, "page")
+
+    private fun hits(): List<Hit> = buildList {
+        add(pageRect())
+        if (mode == Mode.BROWSE) {
+            add(Hit(0, 64, 16, 40, "left")); add(Hit(240, 64, 16, 40, "right"))
+            if (pageMenu) { for (i in 0 until 4) add(Hit(16 + i * 56, 153, 52, 18, "pm$i")) }
+            else { add(Hit(16, 153, 40, 18, "add")); add(Hit(72, 153, 112, 18, "label")) }
+        } else {
+            for (i in 0 until 5) add(Hit(2 + i * 51, 153, 48, 18, "tb$i"))
+            add(Hit(0, 28, 16, 20, "pen")); add(Hit(0, 52, 16, 16, "eraser"))
+            for (i in 0 until 4) add(Hit(241, 28 + i * 14, 15, 14, "sw$i"))
+        }
+        if (pauseVisible) add(Hit(16, 173, 134, 18, "pause"))
+        add(Hit(156, 173, 84, 18, "fps"))
+    }
+
+    private fun idAt(x: Int, y: Int): String? = hits().lastOrNull { it.contains(x, y) }?.id
+
+    // ---- drawing ----
+
+    private fun draw(bm: NativeBitmap) {
+        val s = shades; val f = look.font
+        bm.clear(s.bg)
+        if (hudShown) {
+            bm.rect(0, 0, Screens.COMP_W, 16, s.ink)
+            hudImage?.let { bm.blit(it, 16, 0, s) }
+        }
+        val p = page()
+        val editing = editActive
+        val pg = PageRender.render(
+            p, snap, inkBase, f, s,
+            live = live?.let { Stroke(strokeColor(), strokeSize(), tool == Tool.ERASER, it.toList()) },
+            editNote = if (editing) editNote else null, editAt = if (editing && editNote == null) editAt else null,
+            editText = if (editing) edit.text.toString() else null, editColor = inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)],
+        )
+        bm.blit(pg, pageX, pageY)
+        bm.frame(pageX - 1, pageY - 1, PageRender.W + 2, PageRender.H + 2, s.dim)
+        if (p == null) f.drawCentered(bm, pageX + PageRender.W / 2, pageY + 52, if (mode == Mode.BROWSE) "no pages: tap +" else "tap DRAW or WRITE", s.dim)
+        if (mode == Mode.BROWSE) drawBrowse(bm, p) else drawEdit(bm, p)
+        // PAUSE and FPS, bottom row
+        if (pauseVisible) {
+            val on = pressed == "pause"
+            bm.rect(16, 173, 134, 18, if (on) s.mid else s.ink); f.drawCentered(bm, 16 + 67, 175, "PAUSE", s.bg)
+        }
+        bm.brackets(156, 173, 84, 18, if (pressed == "fps") s.ink else s.dim, 5)
+        f.drawCentered(bm, 198, 175, if (host.fpsEnabled()) "$fps fps" else "fps off", s.mid)
+        flashText?.let { bm.rect(pageX, pageY + PageRender.H - 14, f.width(it) + 8, 14, s.ink); f.draw(bm, pageX + 4, pageY + PageRender.H - 14, it, s.bg) }
+    }
+
+    private fun strokeColor() = inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]
+    private fun strokeSize() = if (tool == Tool.ERASER) PageRender.ERASER else PageRender.PEN
+
+    private fun button(bm: NativeBitmap, box: Hit, label: String, on: Boolean = false, enabled: Boolean = true) {
+        val s = shades; val f = look.font
+        val down = pressed == box.id
+        if (on || down) { bm.rect(box.x, box.y, box.w, box.h, s.ink); f.drawCentered(bm, box.x + box.w / 2, box.y + 2, label, s.bg) }
+        else { bm.brackets(box.x, box.y, box.w, box.h, s.dim, 5); f.drawCentered(bm, box.x + box.w / 2, box.y + 2, label, if (enabled) s.ink else s.dim) }
+    }
+
+    private fun drawBrowse(bm: NativeBitmap, p: NotebookPage?) {
+        val s = shades; val f = look.font
+        look.art?.arrowLeft?.let { bm.blit(it, 0, 76, s) }; look.art?.arrowRight?.let { bm.blit(it, 240, 76, s) }
+        if (pageMenu) {
+            val labels = listOf("MOVE <", "MOVE >", if (deleteArmed) "SURE?" else "DELETE", "BACK")
+            for (i in 0 until 4) button(bm, Hit(16 + i * 56, 153, 52, 18, "pm$i"), labels[i], on = i == 2 && deleteArmed)
+            return
+        }
+        button(bm, Hit(16, 153, 40, 18, "add"), "+")
+        f.drawCentered(bm, 128, 155, if (p == null) "no pages" else "page ${notebook.index + 1}/${notebook.pages.size}", s.ink)
+        p?.tag?.let { f.drawRight(bm, 240, 155, it, s.dim) }
+    }
+
+    private fun drawEdit(bm: NativeBitmap, p: NotebookPage?) {
+        val s = shades
+        val labels = listOf("WRITE", "SHOT", "DRAW", "UNDO", "DONE")
+        for (i in 0 until 5) {
+            val on = (i == 0 && tool == Tool.WRITE) || (i == 2 && tool != Tool.WRITE)
+            button(bm, Hit(2 + i * 51, 153, 48, 18, "tb$i"), labels[i], on = on, enabled = i != 3 || p?.canUndo == true)
+        }
+        // pen and eraser: our own pixels in the margin, in the game's shades
+        val penOn = tool == Tool.PEN; val erOn = tool == Tool.ERASER
+        for (k in 0 until 7) { bm.put(3 + k, 45 - k, s.ink); bm.put(4 + k, 45 - k, s.ink) }
+        bm.put(2, 46, s.mid); bm.put(3, 46, s.mid); bm.put(2, 47, s.mid)
+        if (penOn) bm.brackets(0, 30, 15, 18, s.ink, 4)
+        bm.rect(3, 56, 9, 7, s.mid); bm.rect(3, 59, 9, 1, s.dim); bm.frame(3, 56, 9, 7, s.mid)
+        if (erOn) bm.brackets(0, 52, 15, 16, s.ink, 4)
+        val cols = inkColors()
+        for (i in 0 until 4) {
+            val c = cols.getOrNull(i) ?: continue
+            bm.rect(243, 30 + i * 14, 10, 10, c); bm.frame(243, 30 + i * 14, 10, 10, if (c == s.bg) s.dim else s.mid)
+            if (i == colorIdx) bm.brackets(241, 28 + i * 14, 14, 14, s.ink, 3)
+        }
+    }
+
+    // ---- touch ----
+
+    private fun touch(action: Int, x: Int, y: Int): Boolean {
+        val id = idAt(x, y)
+        // ink and notes on the page
+        if (mode == Mode.EDIT && (tool == Tool.PEN || tool == Tool.ERASER)) {
+            val p = page()
+            if (action == MotionEvent.ACTION_DOWN && id == "page" && p != null) {
+                live = mutableListOf<Float>().also { val n = PageRender.toNorm(p, x - pageX, y - pageY); it += n[0]; it += n[1] }; nativeView.redraw(); return true
+            }
+            if (live != null && p != null) {
+                if (action == MotionEvent.ACTION_MOVE) { val n = PageRender.toNorm(p, x - pageX, y - pageY); live!!.add(n[0]); live!!.add(n[1]); nativeView.redraw(); return true }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    val pts = live!!.toList(); live = null
+                    p.addStroke(Stroke(strokeColor(), strokeSize(), tool == Tool.ERASER, pts)); changed(); return true
+                }
+            }
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN -> { pressed = id; nativeView.redraw() }
+            MotionEvent.ACTION_UP -> {
+                val was = pressed; pressed = null
+                if (id != null && id == was) tap(id, x, y) else nativeView.redraw()
+            }
+            MotionEvent.ACTION_CANCEL -> { pressed = null; nativeView.redraw() }
+        }
+        return true
+    }
+
+    private fun tap(id: String, x: Int, y: Int) {
+        when (id) {
+            "pause" -> host.pressPause()
+            "fps" -> host.setFpsEnabled(!host.fpsEnabled())
+            "left" -> flip(-1)
+            "right" -> flip(1)
+            "add" -> addPage()
+            "label" -> if (page() != null) { pageMenu = true; deleteArmed = false }
+            "pm0" -> { if (notebook.moveCurrent(-1)) changed() }
+            "pm1" -> { if (notebook.moveCurrent(1)) changed() }
+            "pm2" -> if (deleteArmed) deletePage() else deleteArmed = true
+            "pm3" -> { pageMenu = false; deleteArmed = false }
+            "page" -> if (mode == Mode.BROWSE) { ensurePage(); mode = Mode.EDIT; tool = Tool.PEN }
+                else if (tool == Tool.WRITE) { val p = ensurePage(); val q = PageRender.toNorm(p, x - pageX, y - pageY); val n = noteAt(p, x - pageX, y - pageY); beginEdit(n, q[0], q[1]) }
+            "tb0" -> { commitEdit(); tool = Tool.WRITE }
+            "tb1" -> shot()
+            "tb2" -> { commitEdit(); tool = Tool.PEN }
+            "tb3" -> { commitEdit(); page()?.let { if (it.undo()) changed() } }
+            "tb4" -> { commitEdit(); mode = Mode.BROWSE; changed() }
+            "pen" -> { commitEdit(); tool = Tool.PEN }
+            "eraser" -> { commitEdit(); tool = Tool.ERASER }
+            else -> if (id.startsWith("sw")) colorIdx = id.substring(2).toInt()
+        }
+        nativeView.redraw()
+    }
 }

@@ -20,6 +20,10 @@ data class RunnerSnapshot(
     val palette: DoubleArray = DoubleArray(12) { Double.NaN },
     /** Live instance counts of [RunnerHost]'s presence objects, in order. */
     val presence: IntArray = IntArray(0),
+    /** The HUD row picture (8 byte header, RGBA) while the HUD is split off the main screen; null otherwise or before the first capture. */
+    val hud: ByteArray? = null,
+    /** The letterboxed game picture in surface pixels: x, y, w, h. */
+    val viewport: IntArray = IntArray(4),
 )
 
 /**
@@ -49,6 +53,11 @@ class RunnerHost(
     private val queue = ConcurrentLinkedQueue<Runnable>()
     @Volatile private var looping = false
     @Volatile var paused = false
+    /** True while a companion screen on another display shows the game's HUD row (it is then hidden from the main picture). */
+    @Volatile var hudSplit = false
+    private var hudApplied = false
+    @Volatile private var hudPixels: ByteArray? = null
+    private val viewport = IntArray(4)
     @Volatile var snapshot = RunnerSnapshot()
         private set
     private var loop: Future<*>? = null
@@ -137,6 +146,11 @@ class RunnerHost(
                 val start = System.nanoTime()
                 val dt = ((start - last) / 1_000_000_000.0).toFloat()
                 last = start
+                if (hudSplit != hudApplied) {
+                    hudApplied = hudSplit
+                    ButterscotchNative.hudSplit(hudApplied, HUD_PREFIX, HUD_MIN_Y)
+                    if (!hudApplied) hudPixels = null
+                }
                 ButterscotchNative.beginFrame()
                 drainInput()
                 val status = ButterscotchNative.stepAndDraw(egl.width, egl.height, dt)
@@ -144,7 +158,9 @@ class RunnerHost(
                     ButterscotchNative.CONTINUE, ButterscotchNative.CONTINUE_NO_SWAP -> {
                         if (status == ButterscotchNative.CONTINUE) { egl.swapBuffers(); fpsFrames++ }
                         frames++
+                        if (hudApplied && frames % 4 == 0) ButterscotchNative.hudTake()?.let { hudPixels = it }
                         if (frames % 10 == 0) {
+                            ButterscotchNative.getViewport(viewport)
                             val now = System.nanoTime()
                             if (now - fpsSince >= 500_000_000L) {
                                 fps = (fpsFrames * 1_000_000_000L / (now - fpsSince)).toInt()
@@ -155,6 +171,7 @@ class RunnerHost(
                                 DoubleArray(probes.size) { i -> probes[i].let { ButterscotchNative.peekObjectGridCell(it.objectName, it.variableName, it.x, it.y) } },
                                 DoubleArray(12) { ButterscotchNative.peekGlobalArrayReal("palette_array", it) },
                                 IntArray(presenceObjects.size) { ButterscotchNative.countObjectInstances(presenceObjects[it]) },
+                                hudPixels, viewport.copyOf(),
                             )
                         }
                         val hz = ButterscotchNative.getTargetFrameHz().toLong()
@@ -183,6 +200,9 @@ class RunnerHost(
 
     companion object {
         private const val TAG = "RunnerHost"
+        /** The HUD row's objects are the obj_floor_* family, placed in the bottom 16 pixel row (y >= 128) of the 224 x 144 picture. */
+        const val HUD_PREFIX = "obj_floor_"
+        const val HUD_MIN_Y = 128
         /** One runner at a time per process. */
         private val gate = java.util.concurrent.Semaphore(1)
     }
