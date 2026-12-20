@@ -46,6 +46,8 @@ What it shows, in the game's own black-and-white pixel style with an original pi
   - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Long-press a page to delete it or move it earlier or later.
 - **FPS counter** (optional) and a touch **PAUSE** button, which presses Start.
 
+![The notebook on floor B001: browse mode (left) and edit mode (right), with a snapshot of the game and a pen circle around the stairs](docs/screenshots/04-notebook.png)
+
 **On a single screen** there is no second display, so the companion becomes a drawer: a **NOTES** tab sits at the edge of the game, and sliding it open gives you the same companion over the game. The game keeps running underneath, and the controller still plays the game.
 
 ## Settings and the menu
@@ -68,7 +70,7 @@ The launcher's **LICENSES** button shows the licence texts of the third-party co
 
 ## Screenshots and the game's art
 
-The two screenshots show Void Stranger running, both from the very start of the game. The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
+The screenshots show Void Stranger running, all from the very start of the game (the opening prompt and the first floor, B001). The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
 
 ## Credits
 
