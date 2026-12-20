@@ -120,7 +120,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         val hud = VsProbes.hudVisible(s.presence)
         val raw = if (hud) s.probeValues.getOrNull(VsProbes.FLOOR) ?: Double.NaN else Double.NaN
         val newFloor = if (raw.isNaN() || raw < 0) -1 else raw.toInt()
-        val img = if (hud && host.wide) s.hud?.let(NativeImage::fromHostRgba)?.let { if (it.h >= 16) NativeImage(it.w, 16, it.pixels.copyOfRange((it.h - 16) * it.w, it.h * it.w)) else null } else null
+        // The host reads the surface back bottom row first: the HUD row (the picture's last 16 rows) is rows 0..15, upside down.
+        val img = if (hud && host.wide) s.hud?.let(NativeImage::fromHostRgba)?.let { if (it.h >= 16) NativeImage(it.w, 16, IntArray(it.w * 16) { i -> it.pixels[(15 - i / it.w) * it.w + i % it.w] }) else null } else null
         val hudKey = hud && host.wide
         if (newFloor != floor || hudKey != hudShown || fps != s.fps || img?.pixels?.contentHashCode() != hudImage?.pixels?.contentHashCode()) dirty = true
         floor = newFloor; hudShown = hudKey; hudImage = img; fps = s.fps
@@ -280,7 +281,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         if (p == null) f.drawCentered(bm, pageX + PageRender.W / 2, pageY + 52, if (mode == Mode.BROWSE) "no pages: tap +" else "tap DRAW or WRITE", s.dim)
         if (mode == Mode.BROWSE) drawBrowse(bm, p) else drawEdit(bm, p)
         // The FPS counter, only when switched on in the launcher: a bar in the style of the HUD row, closing the screen at the bottom.
-        if (host.fpsEnabled()) { bm.rect(0, 176, Screens.COMP_W, 16, s.ink); f.drawCentered(bm, 128, 178, "$fps fps", s.bg) }
+        if (host.fpsEnabled()) { bm.rect(0, 176, Screens.COMP_W, 16, s.ink); f.drawCentered(bm, 128, 176, "$fps fps", s.bg) }
         flashText?.let { bm.rect(pageX, pageY + PageRender.H - 14, f.width(it) + 8, 14, s.ink); f.draw(bm, pageX + 4, pageY + PageRender.H - 14, it, s.bg) }
     }
 
