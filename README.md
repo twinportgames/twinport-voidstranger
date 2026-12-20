@@ -37,13 +37,13 @@ The companion screen is a second view of the game, built for handhelds with two 
 
 ![The game on the main display (left) and the companion on the second display (right), showing the floor strip](docs/screenshots/03-side-by-side.png)
 
-What it shows, in the game's own black-and-white pixel style with an original pixel font:
+What it shows, in the game's own black-and-white pixel style with the game's own font and art read from your imported files at run time (before the import, an original pixel font drawn for this port is used):
 
 - **It follows the game's palette.** Change the palette in the game (Settings, Graphics, Palette) and the companion changes colour with it.
-- **A floor and locust strip** at the top: the floor you are on and your locust count. It appears only while the game's own HUD shows them. At the title, in menus and in cutscenes it is blank, so it never spoils anything.
+- **The game's HUD row, moved** to the top of the companion (VOID, locusts, floor). On two displays it is hidden from the main picture and shown only here; on a single screen it stays where the game draws it. It appears only while the game's own HUD shows it. At the title, in menus and in cutscenes it is blank, so it never spoils anything.
 - **A notebook** for your own notes, in two modes:
-  - *Browse:* a large page preview with flip arrows, a **+** button to add a page, and swipe to flip. A page is tagged with the floor you were on when you made it.
-  - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Long-press a page to delete it or move it earlier or later.
+  - *Browse:* a page the size of the game's playfield (a snapshot is one to one) with flip arrows, a **+** button to add a page, and swipe to flip. A page is tagged with the floor you were on when you made it.
+  - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Tap the page number in browse mode to move a page earlier or later or to delete it.
 - **FPS counter** (optional) and a touch **PAUSE** button, which presses Start.
 
 ![The notebook on floor B001: browse mode (left) and edit mode (right), with a snapshot of the game and a pen circle around the stairs](docs/screenshots/04-notebook.png)
@@ -52,7 +52,7 @@ What it shows, in the game's own black-and-white pixel style with an original pi
 
 ## Settings and the menu
 
-Settings (in the launcher and the Back menu): **Touch controls** Auto/On/Off and **FPS counter** on/off. The launcher also has **REMOVE GAME DATA** (saves are kept), **IMPORT AGAIN**, and **LICENSES**.
+The launcher is laid out like the game's own pause menu and works with the D-pad and A, or by touch. Settings (in the launcher and the Back menu): **Touch controls** Auto/On/Off and **FPS counter** on/off. The launcher's SETTINGS page also has **REMOVE GAME DATA** (saves are kept); **IMPORT** offers folder or zip again; **LICENSES** is its own page.
 
 ## Saves
 

@@ -51,3 +51,18 @@ Two bugs found and fixed on the way: the game's **Quit Game** did nothing (Butte
 ## Engine patches
 
 `patches/butterscotch/` applies on the pinned Butterscotch commit with `git am`. `0010` fixes `object_is_ancestor` (it read `objects[-1]`). The other parent-chain loops in the engine (`runner.c`, `event_table.c`, `vm.c`) are already bounded by the table size and a depth of 32.
+
+
+## Native-style screens (ADR 0012)
+
+Every screen is one small canvas in the game's own pixel size, drawn pixel by pixel and scaled by a whole number (`core/Native.kt`): the main screen is 224 x 144 (7x on the Duo), the companion 256 x 192 (5x). `NativeView` never takes focus; touches come back in canvas pixels.
+
+- **Game pixels at run time.** `GameArt` reads sprites and fonts from the user's imported `data.win` through the host calls in patch 0012 (`artOpen`, `artSpriteFrameRgba`, `artFontGlyphs`, `artFontImageRgba`). It is a light parse separate from the runner, so the launcher can use it before a game runs. Decoded pixels live in memory only. Nothing from the game is in the repo or the APK.
+- **Before the import** (and when the files are damaged) only original pixels are used: `VoidFont` (an original blackletter-flavoured 8-row font, `core/VoidFont.kt`), a dithered frame and a ring emblem. `ScreensTest` draws these on the JVM; set `TWINPORT_PREVIEW_DIR` to also write PPM files for a look.
+- **After the import** the launcher is laid out as the game's pause menu (`spr_menu_continue` frame 3, `spr_menu_page_icon_a`, `fnt_text_12`) and the companion shows `spr_title_voidstranger` and the file status.
+- **HUD row moved to the companion** (patch 0012, `hudSplit` / `hudTake`): while a second display exists, instances of `obj_floor_*` at y >= 128 are not drawn on the main picture; every 4th frame they draw into a host surface that is read back and shown on the companion. In single-screen drawer mode nothing is split and the HUD stays on top.
+- **Notebook pages** are the 224 x 128 playfield (`PageRender`). A SHOT is cut out of the game picture one to one. Pages made before the native style (4:3) are drawn inside the new page at their own aspect and their files are never rewritten.
+
+## Test builds beside the real app
+
+`scripts/build.sh -PtwinportIdSuffix=.nbvs assembleDebug` builds a debuggable copy with another application id, so first-run screens can be tested on a device without touching the real app's data (the installed real app is not debuggable and a debug-signed build cannot replace it). Uninstall the copy afterwards.
