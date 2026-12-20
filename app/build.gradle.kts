@@ -19,7 +19,8 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     defaultConfig {
-        applicationId = "io.github.twinportgames.voidstranger"
+        // -PtwinportIdSuffix=.test installs a second copy beside the real app (device tests of first-run screens never touch the real data)
+        applicationId = "io.github.twinportgames.voidstranger" + ((project.findProperty("twinportIdSuffix") as String?) ?: "")
         minSdk = 30
         targetSdk = 36
         versionCode = 1

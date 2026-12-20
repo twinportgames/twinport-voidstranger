@@ -90,7 +90,7 @@ object Screens {
 
     fun buttons(bm: NativeBitmap, look: Look, heading: String, sub: String, items: List<Item>, selected: Int, note: String, status: String?) {
         val s = look.shades; val f = look.font
-        bm.clear(s.bg); ownFrame(bm, s); ownEmblem(bm, s, 180, 64, 30)
+        bm.clear(s.bg); ownFrame(bm, s); ownEmblem(bm, s, 184, 80, 26)
         f.draw(bm, 14, 14, heading, s.ink); f.draw(bm, 15, 14, heading, s.ink)
         f.draw(bm, 14, 27, sub, s.dim)
         items.forEachIndexed { i, it ->
@@ -110,7 +110,7 @@ object Screens {
             "4 EVERY FILE IS CHECKED WHILE IT COPIES\n\nNEEDED: DATA.WIN, OPTIONS.INI, AUDIOGROUP1.DAT, AUDIOGROUP2.DAT, VOIDSTRANGER_DATA.CSV\nTESTED WITH VERSION 1.1.3")
         var y = 32
         for (l in f.wrap(body, 228)) { if (y > 160) break; f.draw(bm, 14, y, l, s.mid); y += 11 }
-        bar(bm, look, "NO GAME DATA IS INCLUDED IN THIS APP")
+        bar(bm, look, "NO GAME DATA IS IN THIS APP")
     }
 
     // ---- the launcher companion (idle: logo and file status) ----

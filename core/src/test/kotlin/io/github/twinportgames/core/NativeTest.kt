@@ -44,7 +44,7 @@ class NativeTest {
     }
 
     @Test fun voidFontIsComplete() {
-        for (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-+/!?'()%<> ") assertTrue("missing $c", VoidFont.has(c))
+        for (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,:-_+/!?'()%<> ") assertTrue("missing $c", VoidFont.has(c))
         for ((c, rows) in VoidFont.bodies) {
             assertEquals("rows of $c", 8, rows.size)
             assertTrue("width of $c", rows.all { it.length == rows[0].length })
