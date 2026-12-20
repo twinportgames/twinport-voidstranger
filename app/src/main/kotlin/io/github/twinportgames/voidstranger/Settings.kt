@@ -1,7 +1,6 @@
 package io.github.twinportgames.voidstranger
 
 import android.content.Context
-import io.github.twinportgames.core.TouchControlsMode
 
 /** Minimal key-value backend, so settings can be tested without Android. */
 interface KeyValueStore {
@@ -19,12 +18,8 @@ class SharedPrefsStore(context: Context) : KeyValueStore {
     override fun putBoolean(key: String, value: Boolean) { sp.edit().putBoolean(key, value).apply() }
 }
 
-/** App settings: touch controls (Auto/On/Off) and the FPS counter. Both live in the launcher and the in-game menu. */
+/** App settings: the FPS counter, switched in the launcher's SETTINGS and in the in-game menu. */
 class Settings(private val store: KeyValueStore) {
-    var touchControls: TouchControlsMode
-        get() = TouchControlsMode.parse(store.getString(KEY_TOUCH))
-        set(v) = store.putString(KEY_TOUCH, v.name)
-
     var fpsCounter: Boolean
         get() = store.getBoolean(KEY_FPS, false)
         set(v) = store.putBoolean(KEY_FPS, v)
@@ -36,7 +31,6 @@ class Settings(private val store: KeyValueStore) {
 
     private companion object {
         const val KEY_VERSION_OK = "version_warning_accepted_for"
-        const val KEY_TOUCH = "touch_controls"
         const val KEY_FPS = "fps_counter"
     }
 }

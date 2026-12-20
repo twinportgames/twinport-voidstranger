@@ -30,7 +30,7 @@ Two bugs found and fixed on the way: the game's **Quit Game** did nothing (Butte
 - **Notebook per floor:** make a page on one floor (+PAGE, draw), walk to another floor, add a page: each page should show its own floor tag. Flip with the arrows (or L1/R1 after touching the notebook).
 - **Floor and locusts:** they should appear only while the game's HUD shows them, and disappear at the title and in menus. Collect or spend a locust and watch the number follow the HUD.
 - **Palette:** change it in the game (Settings, Graphics, Palette: hold A on the row, then left/right); the companion colours follow within a second.
-- **Back button menu:** opens, Resume works, Settings toggles touch controls and FPS, only Quit to launcher leaves.
+- **Back button menu:** opens, Resume works, Settings toggles FPS, only Quit to launcher leaves.
 - **Save export:** Back menu, SAVE EXPORT, pick a folder; then the launcher's IMPORT SAVES restores it.
 - **Quit then replay:** Quit to launcher (and the game's own Quit Game), then Play again; the game should start normally.
 

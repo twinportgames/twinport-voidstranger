@@ -260,20 +260,11 @@ class SettingsTest {
         override fun putBoolean(key: String, value: Boolean) { m[key] = value }
     }
 
-    @Test fun defaultsAreAutoAndFpsOff() {
-        val s = Settings(MapStore())
-        assertEquals(io.github.twinportgames.core.TouchControlsMode.AUTO, s.touchControls)
-        assertFalse(s.fpsCounter)
-    }
-
-    @Test fun valuesPersistInTheStoreAndJunkFallsBackToAuto() {
+    @Test fun fpsDefaultsOffAndPersists() {
         val store = MapStore()
-        Settings(store).apply { touchControls = io.github.twinportgames.core.TouchControlsMode.OFF; fpsCounter = true }
-        val again = Settings(store)
-        assertEquals(io.github.twinportgames.core.TouchControlsMode.OFF, again.touchControls)
-        assertTrue(again.fpsCounter)
-        store.putString("touch_controls", "junk")
-        assertEquals(io.github.twinportgames.core.TouchControlsMode.AUTO, Settings(store).touchControls)
+        assertFalse(Settings(store).fpsCounter)
+        Settings(store).fpsCounter = true
+        assertTrue(Settings(store).fpsCounter)
     }
 }
 

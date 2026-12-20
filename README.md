@@ -29,7 +29,7 @@ The app contains no game data. You import the game from your own Steam install, 
 
 - **Gamepad:** the pad is passed to the game as a real gamepad, so Void Stranger shows its **own controller prompts** (the game's button icons for a gamepad rather than keyboard keys) and uses its own bindings. D-pad (including hat-axis D-pads), sticks and face buttons all work.
 - **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game, Select included. Void Stranger's own Quit returns you to the launcher.
-- **Touch controls** (Settings): Auto, On or Off. A PAUSE button appears on screen. In Auto it hides itself once you use a controller and comes back when you touch the screen.
+- **Touch:** there is no on-screen pad or pause button; the companion screen is for notes only. Pause with the game's own controls.
 
 ## The companion screen
 
@@ -44,7 +44,7 @@ What it shows, in the game's own black-and-white pixel style with the game's own
 - **A notebook** for your own notes, in two modes:
   - *Browse:* a page the size of the game's playfield (a snapshot is one to one) with flip arrows, a **+** button to add a page, and swipe to flip. A page is tagged with the floor you were on when you made it.
   - *Edit* (tap the preview): **WRITE** for typed notes, **SHOT** to paste a snapshot of the game screen, **DRAW** with a pen, eraser and colours, **UNDO**, and **DONE**. Tap the page number in browse mode to move a page earlier or later or to delete it.
-- **FPS counter** (optional) and a touch **PAUSE** button, which presses Start.
+- **FPS counter** (optional, switched in SETTINGS): a bar at the bottom in the style of the HUD row. With it off, the notebook sits a little lower and the bar is gone.
 
 ![The notebook on floor B001: browse mode (left) and edit mode (right), with a snapshot of the game and a pen circle around the stairs](docs/screenshots/04-notebook.png)
 
@@ -52,7 +52,7 @@ What it shows, in the game's own black-and-white pixel style with the game's own
 
 ## Settings and the menu
 
-The launcher is laid out like the game's own pause menu and works with the D-pad and A, or by touch. Settings (in the launcher and the Back menu): **Touch controls** Auto/On/Off and **FPS counter** on/off. The launcher's SETTINGS page also has **REMOVE GAME DATA** (saves are kept); **IMPORT** offers folder or zip again; **LICENSES** is its own page.
+The launcher is laid out like the game's own pause menu and works with the D-pad and A, or by touch. Settings (in the launcher and the Back menu): the **FPS counter** on/off. The launcher's SETTINGS page also has **REMOVE GAME DATA** (saves are kept); **IMPORT** offers folder or zip again; **LICENSES** is its own page.
 
 ## Saves
 
@@ -61,7 +61,6 @@ Saves, settings and notes live in the app's private storage, so uninstalling the
 ## Known limits
 
 - The floor and locust readouts follow the HUD's data, not every case of the HUD's drawing.
-- The touch controls cover only the PAUSE button, not a full on-screen pad.
 - Only Void Stranger 1.1.3 was tested. Other versions import with a warning and may not work.
 
 ## Licences in the app

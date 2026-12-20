@@ -145,7 +145,6 @@ class LauncherActivity : Activity() {
                 }
                 Page.IMPORT -> { add("IMPORT FOLDER") { pickFolder() }; add("IMPORT ZIP") { pickZip() }; add("BACK") { back() } }
                 Page.SETTINGS -> {
-                    add("TOUCH CONTROLS: ${settings.touchControls.label.uppercase()}") { settings.touchControls = settings.touchControls.next(); buildEntries(); redraw() }
                     add("FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}") { settings.fpsCounter = !settings.fpsCounter; buildEntries(); redraw() }
                     add(if (confirmRemove) "TAP AGAIN: DELETE" else "REMOVE GAME DATA") { if (confirmRemove) removeData() else { confirmRemove = true; buildEntries(); redraw() } }
                     add("BACK") { back() }

@@ -35,11 +35,9 @@ import java.util.concurrent.Executors
 interface CompanionHost {
     /** True on the roomy companion screen (the game's HUD row is moved here), false in the narrow single-screen drawer. */
     val wide: Boolean
-    fun pressPause()
     fun notesDir(): File
     fun dataWinPath(): String?
     fun fpsEnabled(): Boolean
-    fun setFpsEnabled(enabled: Boolean)
     /** The game picture as the player sees it, the 224 x 128 playfield at its own pixel size; null on failure. */
     fun captureGame(onResult: (NativeImage?) -> Unit)
 }
@@ -65,7 +63,6 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private var hudShown = false
     private var hudImage: NativeImage? = null
     private var fps = 0
-    private var pauseVisible = true
     private var drawerOpen = false
 
     private enum class Mode { BROWSE, EDIT }
@@ -129,8 +126,6 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         floor = newFloor; hudShown = hudKey; hudImage = img; fps = s.fps
         if (dirty && !closed) nativeView.redraw()
     }
-
-    fun setTouchButtonsVisible(visible: Boolean) { if (pauseVisible != visible) { pauseVisible = visible; nativeView.redraw() } }
 
     /** True while a note is being typed: soft-keyboard keys must not reach the game. */
     val isTextEditing: Boolean get() = editActive
@@ -242,22 +237,23 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     // ---- layout (canvas pixels) ----
 
-    private val pageX = 16; private val pageY = 20
+    private val pageX = 16
+    /** With the FPS bar off the page and the buttons move down a little, so the screen keeps an even margin. */
+    private val pageY get() = if (host.fpsEnabled()) 20 else 24
+    private val rowY get() = if (host.fpsEnabled()) 153 else 162
     private fun pageRect() = Hit(pageX, pageY, PageRender.W, PageRender.H, "page")
 
     private fun hits(): List<Hit> = buildList {
         add(pageRect())
         if (mode == Mode.BROWSE) {
             add(Hit(0, 64, 16, 40, "left")); add(Hit(240, 64, 16, 40, "right"))
-            if (pageMenu) { for (i in 0 until 4) add(Hit(16 + i * 56, 153, 52, 18, "pm$i")) }
-            else { add(Hit(16, 153, 40, 18, "add")); add(Hit(72, 153, 112, 18, "label")) }
+            if (pageMenu) { for (i in 0 until 4) add(Hit(16 + i * 56, rowY, 52, 18, "pm$i")) }
+            else { add(Hit(16, rowY, 40, 18, "add")); add(Hit(72, rowY, 112, 18, "label")) }
         } else {
-            for (i in 0 until 5) add(Hit(2 + i * 51, 153, 48, 18, "tb$i"))
+            for (i in 0 until 5) add(Hit(2 + i * 51, rowY, 48, 18, "tb$i"))
             add(Hit(0, 28, 16, 20, "pen")); add(Hit(0, 52, 16, 16, "eraser"))
             for (i in 0 until 4) add(Hit(241, 28 + i * 14, 15, 14, "sw$i"))
         }
-        if (pauseVisible) add(Hit(16, 173, 134, 18, "pause"))
-        add(Hit(156, 173, 84, 18, "fps"))
     }
 
     private fun idAt(x: Int, y: Int): String? = hits().lastOrNull { it.contains(x, y) }?.id
@@ -283,13 +279,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         bm.frame(pageX - 1, pageY - 1, PageRender.W + 2, PageRender.H + 2, s.dim)
         if (p == null) f.drawCentered(bm, pageX + PageRender.W / 2, pageY + 52, if (mode == Mode.BROWSE) "no pages: tap +" else "tap DRAW or WRITE", s.dim)
         if (mode == Mode.BROWSE) drawBrowse(bm, p) else drawEdit(bm, p)
-        // PAUSE and FPS, bottom row
-        if (pauseVisible) {
-            val on = pressed == "pause"
-            bm.rect(16, 173, 134, 18, if (on) s.mid else s.ink); f.drawCentered(bm, 16 + 67, 175, "PAUSE", s.bg)
-        }
-        bm.brackets(156, 173, 84, 18, if (pressed == "fps") s.ink else s.dim, 5)
-        f.drawCentered(bm, 198, 175, if (host.fpsEnabled()) "$fps fps" else "fps off", s.mid)
+        // The FPS counter, only when switched on in the launcher: a bar in the style of the HUD row, closing the screen at the bottom.
+        if (host.fpsEnabled()) { bm.rect(0, 176, Screens.COMP_W, 16, s.ink); f.drawCentered(bm, 128, 178, "$fps fps", s.bg) }
         flashText?.let { bm.rect(pageX, pageY + PageRender.H - 14, f.width(it) + 8, 14, s.ink); f.draw(bm, pageX + 4, pageY + PageRender.H - 14, it, s.bg) }
     }
 
@@ -308,12 +299,12 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         look.art?.arrowLeft?.let { bm.blit(it, 0, 76, s) }; look.art?.arrowRight?.let { bm.blit(it, 240, 76, s) }
         if (pageMenu) {
             val labels = listOf("MOVE <", "MOVE >", if (deleteArmed) "SURE?" else "DELETE", "BACK")
-            for (i in 0 until 4) button(bm, Hit(16 + i * 56, 153, 52, 18, "pm$i"), labels[i], on = i == 2 && deleteArmed)
+            for (i in 0 until 4) button(bm, Hit(16 + i * 56, rowY, 52, 18, "pm$i"), labels[i], on = i == 2 && deleteArmed)
             return
         }
-        button(bm, Hit(16, 153, 40, 18, "add"), "+")
-        f.drawCentered(bm, 128, 155, if (p == null) "no pages" else "page ${notebook.index + 1}/${notebook.pages.size}", s.ink)
-        p?.tag?.let { f.drawRight(bm, 240, 155, it, s.dim) }
+        button(bm, Hit(16, rowY, 40, 18, "add"), "+")
+        f.drawCentered(bm, 128, rowY + 2, if (p == null) "no pages" else "page ${notebook.index + 1}/${notebook.pages.size}", s.ink)
+        p?.tag?.let { f.drawRight(bm, 240, rowY + 2, it, s.dim) }
     }
 
     private fun drawEdit(bm: NativeBitmap, p: NotebookPage?) {
@@ -321,7 +312,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         val labels = listOf("WRITE", "SHOT", "DRAW", "UNDO", "DONE")
         for (i in 0 until 5) {
             val on = (i == 0 && tool == Tool.WRITE) || (i == 2 && tool != Tool.WRITE)
-            button(bm, Hit(2 + i * 51, 153, 48, 18, "tb$i"), labels[i], on = on, enabled = i != 3 || p?.canUndo == true)
+            button(bm, Hit(2 + i * 51, rowY, 48, 18, "tb$i"), labels[i], on = on, enabled = i != 3 || p?.canUndo == true)
         }
         // pen and eraser: our own pixels in the margin, in the game's shades
         val penOn = tool == Tool.PEN; val erOn = tool == Tool.ERASER
@@ -369,8 +360,6 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     private fun tap(id: String, x: Int, y: Int) {
         when (id) {
-            "pause" -> host.pressPause()
-            "fps" -> host.setFpsEnabled(!host.fpsEnabled())
             "left" -> flip(-1)
             "right" -> flip(1)
             "add" -> addPage()
