@@ -13,6 +13,7 @@ import android.view.Display
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.WindowInsets
 import android.view.WindowManager
 import io.github.twinportgames.core.CompanionPresentation
 import io.github.twinportgames.core.NativeView
@@ -41,6 +42,17 @@ class LauncherActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val shades = Shades.MONO
     private lateinit var mainView: NativeView
+    private val toy by lazy { LocustToy(java.util.Random(), settings.locustBest) { settings.locustBest = it } }
+    private var toyArt: LocustArt? = null
+    private var lastTick = 0L
+    private val tick = object : Runnable {
+        override fun run() {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!toyVisible()) toy.abort() else if (toy.phase != LocustToy.Phase.IDLE) { toy.update((now - lastTick).toInt()); compView?.redraw() }
+            lastTick = now
+            if (compView != null) ui.postDelayed(this, 33)
+        }
+    }
     private var compView: NativeView? = null
     private var presentation: CompanionPresentation? = null
     private var look: Look = Look.load(null, shades)
@@ -72,6 +84,11 @@ class LauncherActivity : Activity() {
         mainView = NativeView(this, Screens.MAIN_W, Screens.MAIN_H) { bm -> drawMain(bm) }
         mainView.onTouch = ::mainTouch
         setContentView(mainView)
+        window.setDecorFitsSystemWindows(false)
+        window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars())
+            it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         refresh()
         // Only the first intent of this process: an activity recreated later must not replay the debug extras.
         if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
@@ -80,7 +97,7 @@ class LauncherActivity : Activity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
 
     override fun onStart() { super.onStart(); showCompanion() }
-    override fun onStop() { super.onStop(); presentation?.dismiss(); presentation = null; compView = null }
+    override fun onStop() { super.onStop(); ui.removeCallbacks(tick); toy.abort(); presentation?.dismiss(); presentation = null; compView = null }
     override fun onResume() { super.onResume(); refresh() }
 
     private fun showCompanion() {
@@ -90,7 +107,9 @@ class LauncherActivity : Activity() {
         val p = CompanionPresentation(this, display)
         val v = NativeView(p.context, Screens.COMP_W, Screens.COMP_H) { bm -> drawCompanion(bm) }
         p.setContentView(v); p.show()
+        v.onTouch = ::compTouch
         presentation = p; compView = v
+        lastTick = android.os.SystemClock.uptimeMillis(); ui.removeCallbacks(tick); ui.postDelayed(tick, 33)
     }
 
     // ---- state ----
@@ -116,6 +135,7 @@ class LauncherActivity : Activity() {
         }
         filesText = if (manifest != null) "${manifest.files.size} files  ${manifest.files.sumOf { it.size } / (1024 * 1024)} MB on ${if (manifest.onSd) "SD card" else "internal storage"}" else ""
         look = Look.load(if (manifest != null && problems.isEmpty()) File(manifest.dir, "data.win").path else null, shades)
+        toyArt = if (look.art != null) LocustArt.load() else null
         buildEntries()
         if (page == Page.LICENSES) loadLicenses()
         redraw()
@@ -135,7 +155,7 @@ class LauncherActivity : Activity() {
             }
             Mode.OK -> when (page) {
                 Page.MAIN -> {
-                    add("PLAY") { startActivity(Intent(this, GameActivity::class.java)) }
+                    add("PLAY") { toy.abort(); startActivity(Intent(this, GameActivity::class.java)) }
                     add("IMPORT") { page = Page.IMPORT; sel = 0; buildEntries(); redraw() }
                     add("VERIFY FILES") { verify() }
                     add("EXPORT SAVES") { exportSaves() }
@@ -178,7 +198,21 @@ class LauncherActivity : Activity() {
         else Screens.menu(bm, look, items, sel, shortStatus())
     }
 
+    /** The locust toy takes the companion while the launcher's main page is up and nothing needs saying; a status message shows first and a tap clears it. */
+    private fun toyVisible() = mode == Mode.OK && page == Page.MAIN && toyArt != null && !busy && status.isBlank()
+
+    private fun compTouch(action: Int, x: Int, y: Int): Boolean {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> { if (!toyVisible()) { if (!busy && status.isNotBlank()) setStatus(""); return true }; toy.down(x, y); compView?.redraw() }
+            MotionEvent.ACTION_MOVE -> if (toyVisible() && toy.move(x, y) > 0) compView?.redraw()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> toy.up()
+        }
+        return true
+    }
+
     private fun drawCompanion(bm: io.github.twinportgames.core.NativeBitmap) {
+        val art = toyArt
+        if (art != null && toyVisible()) { LocustScreen.draw(bm, look, art, toy); return }
         when {
             mode == Mode.FIRST -> Screens.importCompanion(bm, look, status.ifBlank { null }?.uppercase())
             mode == Mode.DAMAGED -> Screens.importCompanion(bm, look, ("GAME DATA DAMAGED\n" + problems.joinToString("\n") + "\nIMPORT AGAIN FROM YOUR OWN INSTALL." + if (status.isNotBlank()) "\n$status" else "").uppercase())

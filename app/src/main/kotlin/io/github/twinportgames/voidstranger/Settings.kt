@@ -29,7 +29,13 @@ class Settings(private val store: KeyValueStore) {
         get() = store.getString(KEY_VERSION_OK)?.toLongOrNull() ?: 0L
         set(v) = store.putString(KEY_VERSION_OK, v.toString())
 
+    /** The best round of the launcher's locust toy. App data only: not in the saves folder, so not in save export (ADR 0017). */
+    var locustBest: Int
+        get() = store.getString(KEY_LOCUST_BEST)?.toIntOrNull() ?: 0
+        set(v) = store.putString(KEY_LOCUST_BEST, v.toString())
+
     private companion object {
+        const val KEY_LOCUST_BEST = "locust_toy_best"
         const val KEY_VERSION_OK = "version_warning_accepted_for"
         const val KEY_FPS = "fps_counter"
     }

@@ -38,6 +38,12 @@ object GameArt {
         return all.getOrNull(frame)
     }
 
+    /** All frames of a sprite, in order (empty when the sprite or the game files are missing). */
+    @Synchronized fun frames(name: String): List<NativeImage> {
+        sprite(name, 0)
+        return sprites[name] ?: emptyList()
+    }
+
     @Synchronized fun font(name: String): NativeFont? {
         if (path == null) return null
         return fonts.getOrPut(name) {

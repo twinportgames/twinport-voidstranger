@@ -63,6 +63,10 @@ Every screen is one small canvas in the game's own pixel size, drawn pixel by pi
 - **HUD row moved to the companion** (patch 0012, `hudSplit` / `hudTake`): while a second display exists, instances of `obj_floor_*` at y >= 128 are not drawn on the main picture; every 4th frame they draw into a host surface that is read back and shown on the companion. In single-screen drawer mode nothing is split and the HUD stays on top.
 - **Notebook pages** are the 224 x 128 playfield (`PageRender`). A SHOT is cut out of the game picture one to one. Pages made before the native style (4:3) are drawn inside the new page at their own aspect and their files are never rewritten.
 
+## The locust toy (ADR 0017)
+
+`LocustToy` is the pure logic (rounds, spawning, catching, best; unit-tested in `LocustToyTest`), `LocustScreen` draws it on the 256 x 192 companion canvas from `spr_locust_idol` (+ `_flash`, `spr_locust_shrink`, `spr_flash`, `spr_sparkle`, `spr_floor`) read from data.win at run time. The launcher shows it when the main page is up, nothing is being imported or reported, and the sprites exist; a status message shows first and a tap on the companion clears it. The best is `Settings.locustBest` (shared preferences, never the saves folder). The launcher ticks it every 33 ms only while visible and aborts the round when it is not.
+
 ## Test builds beside the real app
 
 `scripts/build.sh -PtwinportIdSuffix=.nbvs assembleDebug` builds a debuggable copy with another application id, so first-run screens can be tested on a device without touching the real app's data (the installed real app is not debuggable and a debug-signed build cannot replace it). Uninstall the copy afterwards.

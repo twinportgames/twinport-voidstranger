@@ -31,6 +31,10 @@ The app contains no game data. You import the game from your own Steam install, 
 - **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game, Select included. Void Stranger's own Quit returns you to the launcher.
 - **Touch:** there is no on-screen pad or pause button; the companion screen is for notes only. Pause with the game's own controls.
 
+## The locust toy
+
+While the launcher's main page is up, the companion screen is a small toy (ADR 0017): rounds of 30 seconds in which you tap or swipe the locusts hopping along a row of the game's floor tiles. Tap to start, tap to play again. It shows your count, the countdown and your best, which is kept in the app's own data only: not in the game's save and not in save export. It never reads or writes your save and never touches your real locust count. Pressing PLAY ends a round with no result. Its sprites come from your own game files at run time.
+
 ## The companion screen
 
 The companion screen is a second view of the game, built for handhelds with two displays such as the Retroid Pocket Duo. It is **touch-only by design**: the controller always drives the game, and nothing on the companion screen takes the controller's focus. Following the series rules, it only ever shows what the game itself would show.
