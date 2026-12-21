@@ -28,7 +28,7 @@ The app contains no game data. You import the game from your own Steam install, 
 ## Controls
 
 - **Gamepad:** the pad is passed to the game as a real gamepad, so Void Stranger shows its **own controller prompts** (the game's button icons for a gamepad rather than keyboard keys) and uses its own bindings. D-pad (including hat-axis D-pads), sticks and face buttons all work.
-- **Android Back button:** opens the app menu (Resume, Settings, Save export, Quit to launcher). Controller buttons always go to the game, Select included. Void Stranger's own Quit returns you to the launcher.
+- **Android Back button:** opens the app menu (Resume, Settings, Save export, To launcher). Controller buttons always go to the game, Select included. Void Stranger's own Quit returns you to the launcher.
 - **Touch:** there is no on-screen pad or pause button; the companion screen is for notes only. Pause with the game's own controls.
 
 ## The locust toy

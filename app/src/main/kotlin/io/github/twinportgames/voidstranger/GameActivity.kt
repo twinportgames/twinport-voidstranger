@@ -276,7 +276,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private fun showPage(page: Page) {
         menuPage = page
         menuItems = when (page) {
-            Page.MAIN -> listOf("RESUME", "SETTINGS", "SAVE EXPORT", "QUIT TO LAUNCHER").map { Item(it) }
+            Page.MAIN -> listOf("RESUME", "SETTINGS", "SAVE EXPORT", "TO LAUNCHER").map { Item(it) }
             Page.SETTINGS -> listOf(
                 "FPS COUNTER: ${if (settings.fpsCounter) "ON" else "OFF"}",
                 "BACK",

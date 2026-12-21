@@ -35,7 +35,7 @@ object Screens {
     const val MAIN_H = 144
     const val COMP_W = 256
     const val COMP_H = 192
-    const val VERSION_TAG = "twinport 0.1"
+    const val VERSION_TAG = "twinport 0.2"
 
     // ---- the game's pause-menu layout (main canvas) ----
 
