@@ -26,7 +26,6 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import androidx.drawerlayout.widget.DrawerLayout
 import io.github.twinportgames.core.CompanionPresentation
 import io.github.twinportgames.core.MenuModel
 import io.github.twinportgames.core.NativeImage
@@ -52,7 +51,8 @@ class GameActivity : Activity(), RunnerHost.Listener {
     private var router: GamepadRouter? = null
     private var companion: VsCompanion? = null
     private var presentation: CompanionPresentation? = null
-    private var drawer: DrawerLayout? = null
+    private var drawerScrim: View? = null
+    private var drawerOpen = false
     private var drawerHost: FrameLayout? = null
     private var surfaceHolder: FrameLayout? = null
     private var gameSurface: SurfaceView? = null
@@ -133,12 +133,15 @@ class GameActivity : Activity(), RunnerHost.Listener {
         menu = NativeView(this, Screens.MAIN_W, Screens.MAIN_H) { bm -> Screens.menu(bm, look, menuItems, menuModel.selected, null) }.also { it.visibility = View.GONE; it.onTouch = ::menuTouch }
         frame.addView(menu, FrameLayout.LayoutParams(-1, -1))
 
-        val dl = DrawerLayout(this)
-        dl.addView(frame, DrawerLayout.LayoutParams(-1, -1))
-        val panel = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
-        dl.addView(panel, DrawerLayout.LayoutParams((380 * resources.displayMetrics.density).toInt(), -1, Gravity.END))
-        drawer = dl; drawerHost = panel
-        setContentView(dl)
+        // The single-screen drawer is an overlay inside the game frame, above the game surface (a DrawerLayout sibling of the frame was laid out but never composited over the SurfaceView).
+        val scrim = View(this).apply { visibility = View.GONE; isClickable = true; setOnClickListener { setDrawer(false) } }
+        frame.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        val panel = FrameLayout(this).apply { visibility = View.GONE; isClickable = true; setBackgroundColor(0xFF000000.toInt()) }
+        frame.addView(panel, FrameLayout.LayoutParams((380 * resources.displayMetrics.density).toInt(), -1, Gravity.END))
+        frame.removeView(menu); frame.addView(menu, FrameLayout.LayoutParams(-1, -1)) // the menu stays above the drawer
+        drawerScrim = scrim; drawerHost = panel
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF000000.toInt())) // the theme's dark-grey window background must not show around the game
+        setContentView(frame)
 
         window.setDecorFitsSystemWindows(false)
         window.insetsController?.let {
@@ -168,18 +171,13 @@ class GameActivity : Activity(), RunnerHost.Listener {
         runner?.hudSplit = display != null
         drawerHost?.removeAllViews()
         if (display != null) {
-            drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+            setDrawer(false)
             presentation = CompanionPresentation(this, display).also {
                 val c = VsCompanion(it.context, host(true)); companion = c
                 it.setContentView(c.view); it.show()
             }
         } else {
-            drawer?.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
             val c = VsCompanion(this, host(false)); companion = c
-            drawer?.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
-                override fun onDrawerOpened(v: View) { c.setDrawerOpen(true) }
-                override fun onDrawerClosed(v: View) { c.setDrawerOpen(false) }
-            })
             drawerHost?.addView(c.view, ViewGroup.LayoutParams(-1, -1))
             addDrawerTab()
         }
@@ -195,13 +193,23 @@ class GameActivity : Activity(), RunnerHost.Listener {
         val tab = NativeView(this, 40, 14) { bm ->
             bm.clear(shades.bg); bm.brackets(0, 0, 40, 14, shades.dim, 4); look.font.draw(bm, 20 - look.font.width("NOTES") / 2, 1, "NOTES", shades.ink)
         }
-        tab.tag = "tab"; tab.onTouch = { action, _, _ -> if (action == MotionEvent.ACTION_UP) drawer?.openDrawer(Gravity.END); true }
+        tab.tag = "tab"; tab.onTouch = { action, _, _ -> if (action == MotionEvent.ACTION_UP) setDrawer(true); true }
         frame.addView(tab, FrameLayout.LayoutParams(40 * k, 14 * k, Gravity.TOP or Gravity.END))
         frame.removeView(menu); frame.addView(menu, FrameLayout.LayoutParams(-1, -1)) // keep the menu above the tab
     }
 
+    /** Opens or closes the single-screen NOTES drawer (touch only; nothing in it takes the controller's focus). */
+    private fun setDrawer(open: Boolean) {
+        if (open && drawerHost?.childCount == 0) return
+        drawerOpen = open
+        val v = if (open) View.VISIBLE else View.GONE
+        drawerScrim?.visibility = v; drawerHost?.visibility = v
+        companion?.setDrawerOpen(open)
+    }
+
     private fun followPalette(sh: Shades) {
         shades = sh
+        settings.lastPalette = sh.pack()
         look = Look.load(paths.readManifest()?.let { File(it.dir, "data.win").path }, sh)
         menu.redraw()
         surfaceHolder?.findViewWithTag<NativeView>("tab")?.redraw()
@@ -299,7 +307,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
         menuOpen = true
         router?.releaseAll() // nothing stays held in the game while the menu is up
         runner?.paused = true
-        drawer?.closeDrawers()
+        setDrawer(false)
         showPage(Page.MAIN)
         menu.visibility = View.VISIBLE
     }

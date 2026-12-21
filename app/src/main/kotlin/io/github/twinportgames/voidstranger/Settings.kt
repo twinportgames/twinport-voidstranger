@@ -34,7 +34,13 @@ class Settings(private val store: KeyValueStore) {
         get() = store.getString(KEY_LOCUST_BEST)?.toIntOrNull() ?: 0
         set(v) = store.putString(KEY_LOCUST_BEST, v.toString())
 
+    /** The palette the game last ran with (packed [io.github.twinportgames.core.Shades]); the launcher and the toy use it. Null until the game has run. */
+    var lastPalette: String?
+        get() = store.getString(KEY_PALETTE)
+        set(v) { if (v != null) store.putString(KEY_PALETTE, v) }
+
     private companion object {
+        const val KEY_PALETTE = "last_palette"
         const val KEY_LOCUST_BEST = "locust_toy_best"
         const val KEY_VERSION_OK = "version_warning_accepted_for"
         const val KEY_FPS = "fps_counter"

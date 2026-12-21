@@ -40,7 +40,7 @@ class LauncherActivity : Activity() {
     private lateinit var paths: AppPaths
     private lateinit var settings: Settings
     private val ui = Handler(Looper.getMainLooper())
-    private val shades = Shades.MONO
+    private var shades = Shades.MONO
     private lateinit var mainView: NativeView
     private val toy by lazy { LocustToy(java.util.Random(), settings.locustBest) { settings.locustBest = it } }
     private var toyArt: LocustArt? = null
@@ -80,6 +80,7 @@ class LauncherActivity : Activity() {
         super.onCreate(savedInstanceState)
         paths = AppPaths(this)
         settings = Settings(SharedPrefsStore(this))
+        shades = Shades.unpack(settings.lastPalette) ?: Shades.MONO
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         mainView = NativeView(this, Screens.MAIN_W, Screens.MAIN_H) { bm -> drawMain(bm) }
         mainView.onTouch = ::mainTouch
@@ -98,7 +99,7 @@ class LauncherActivity : Activity() {
 
     override fun onStart() { super.onStart(); showCompanion() }
     override fun onStop() { super.onStop(); ui.removeCallbacks(tick); toy.abort(); presentation?.dismiss(); presentation = null; compView = null }
-    override fun onResume() { super.onResume(); refresh() }
+    override fun onResume() { super.onResume(); shades = Shades.unpack(settings.lastPalette) ?: Shades.MONO; refresh() }
 
     private fun showCompanion() {
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager

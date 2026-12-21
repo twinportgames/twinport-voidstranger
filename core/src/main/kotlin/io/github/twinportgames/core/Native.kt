@@ -30,7 +30,17 @@ class Shades(val c0: Int, val c1: Int, val c2: Int, val c3: Int) {
         return (a shl 24) or (this[idx] and 0xFFFFFF)
     }
 
+    /** The four colours as "AARRGGBB,..." hex, to carry the palette from the game to the launcher. */
+    fun pack(): String = (0..3).joinToString(",") { "%08X".format(this[it]) }
+
     companion object {
+        /** Reads [pack]'s text back; null when it is not four hex colours. */
+        fun unpack(text: String?): Shades? {
+            val p = text?.split(",") ?: return null
+            if (p.size != 4) return null
+            val c = p.map { it.trim().toLongOrNull(16)?.toInt() ?: return null }
+            return Shades(c[0], c[1], c[2], c[3])
+        }
         val MONO = Shades(0xFF000000.toInt(), 0xFF808080.toInt(), 0xFFC0C0C0.toInt(), 0xFFFFFFFF.toInt())
         /** [palette]: 4 colours x (r, g, b) in 0..1, darkest first; null until all twelve are valid. */
         fun fromPalette(palette: DoubleArray): Shades? {

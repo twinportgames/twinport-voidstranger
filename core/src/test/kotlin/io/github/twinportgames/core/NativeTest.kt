@@ -27,6 +27,13 @@ class NativeTest {
         assertEquals(0xFF000000.toInt(), s.bg); assertEquals(0xFFFFFFFF.toInt(), s.ink)
     }
 
+    @Test fun packedShadesRoundTrip() {
+        val a = Shades(0xFF140000.toInt(), 0xFFC20D0D.toInt(), 0xFFF87B57.toInt(), 0xFFFFF9F4.toInt())
+        val b = Shades.unpack(a.pack())!!
+        for (k in 0..3) assertEquals(a[k], b[k])
+        assertEquals(null, Shades.unpack(null)); assertEquals(null, Shades.unpack("1,2")); assertEquals(null, Shades.unpack("x,y,z,w"))
+    }
+
     @Test fun lineDrawsBothEndsWithTheBrush() {
         val b = NativeBitmap(20, 10)
         b.line(2, 2, 12, 6, 1, 0xFFFFFFFF.toInt())
