@@ -160,7 +160,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
     // ---- companion screen ----
 
     private fun refreshCompanionTarget() {
-        val display: Display? = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
+        val display: Display? = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 && intent.getBooleanExtra("single", false)) null else dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY }
         val current = presentation?.display
         if (display != null && current?.displayId == display.displayId) return
         companion?.save()

@@ -301,7 +301,7 @@ class LauncherActivity : Activity() {
     /** Debug builds only: `--es import_dir <folder>` imports a staged install without the picker, `--ez autoplay true` presses Play (used for device tests). */
     private fun handleDebugImport(i: Intent?) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
-        if (i?.getBooleanExtra("autoplay", false) == true) { i.removeExtra("autoplay"); startActivity(Intent(this, GameActivity::class.java)); return }
+        if (i?.getBooleanExtra("autoplay", false) == true) { i.removeExtra("autoplay"); startActivity(Intent(this, GameActivity::class.java).putExtra("single", i.getBooleanExtra("single", false))); return }
         val dir = i?.getStringExtra("import_dir") ?: return
         i.removeExtra("import_dir")
         runImport { DirSource(File(dir)) }
