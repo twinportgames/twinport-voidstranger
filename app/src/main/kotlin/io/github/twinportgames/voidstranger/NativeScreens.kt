@@ -15,12 +15,18 @@ class Look(val font: NativeFont, val shades: Shades, val art: Art?) {
     class Art(val girl: NativeImage?, val diamond: NativeImage?, val title: NativeImage?, val arrowLeft: NativeImage?, val arrowRight: NativeImage?)
 
     companion object {
+        /** The game's own logo sprite (108 x 24), read from the user's data.win only; ADR 0017 amendment. */
+        const val LOGO_SPRITE = "spr_title_voidstranger"
+
+        /** The real logo only once the game files are imported and the sprite was read; otherwise null and the screen keeps its text title in the font. */
+        fun logoFor(imported: Boolean, sprite: NativeImage?): NativeImage? = if (imported) sprite else null
+
         /** The look with the game's font and art when data.win opens, else the original font and none. */
         fun load(dataWin: String?, shades: Shades): Look {
             val font = if (dataWin != null && GameArt.open(dataWin)) GameArt.font(GameArt.TEXT_FONT) else null
             if (font == null) return Look(VoidFont, shades, null)
             return Look(font, shades, Art(
-                GameArt.sprite("spr_menu_continue", 3), GameArt.sprite("spr_menu_page_icon_a", 9), GameArt.sprite("spr_title_voidstranger", 0),
+                GameArt.sprite("spr_menu_continue", 3), GameArt.sprite("spr_menu_page_icon_a", 9), logoFor(true, GameArt.sprite(LOGO_SPRITE, 0)),
                 GameArt.sprite("spr_button_prompts", 1), GameArt.sprite("spr_button_prompts", 3),
             ))
         }
@@ -44,6 +50,8 @@ object Screens {
     private const val RIGHT_EDGE = 108
     /** The least space left of the menu column, in canvas pixels. */
     const val MENU_MARGIN = 2
+    /** The longest list that leaves room for the logo under it. */
+    const val LOGO_MAX_ITEMS = 5
 
     /** The x the menu column's right edge sits at: [RIGHT_EDGE], pushed right when the widest label would pass the left margin. */
     fun menuRightEdge(font: NativeFont, items: List<Item>): Int = maxOf(RIGHT_EDGE, MENU_MARGIN + (items.maxOfOrNull { font.width(it.label) } ?: 0))
@@ -60,6 +68,8 @@ object Screens {
             look.font.drawRight(bm, edge, ROW_TOP + i * ROW_H, it.label, if (i == selected && it.enabled) s.ink else s.dim)
         }
         look.art?.diamond?.let { bm.blit(it, 4, 134, s) }
+        // The real logo under a short list (the seven-item main page has no room; the companion shows it there).
+        if (items.size <= LOGO_MAX_ITEMS) look.art?.title?.let { bm.blit(it, maxOf(MENU_MARGIN, edge - it.w), ROW_TOP + items.size * ROW_H + 10, s) }
         look.font.drawRight(bm, 220, 128, status ?: VERSION_TAG, s.dim)
     }
 

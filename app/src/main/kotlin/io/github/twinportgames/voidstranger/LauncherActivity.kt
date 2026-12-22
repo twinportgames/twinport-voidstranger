@@ -66,7 +66,7 @@ class LauncherActivity : Activity() {
     private var licenseLines: List<String> = emptyList()
     private var licenseRows = 1
     private var dragY = -1
-    private var navHatY = 0
+    private var navDir: Nav? = null
 
     private enum class Page { MAIN, IMPORT, SETTINGS, LICENSES }
     private class Entry(val item: Item, val act: () -> Unit)
@@ -233,17 +233,23 @@ class LauncherActivity : Activity() {
 
     // ---- input ----
 
-    private fun move(d: Int) {
+    private fun move(dir: Nav) {
         if (busy) return
-        if (page == Page.LICENSES) { scroll = (scroll + d * 3).coerceIn(0, maxOf(0, licenseLines.size - licenseRows)); mainView.redraw(); return }
-        if (entries.isNotEmpty()) { sel = ((sel + d) % entries.size + entries.size) % entries.size; mainView.redraw() }
+        if (page == Page.LICENSES) {
+            val d = if (dir == Nav.DOWN) 1 else if (dir == Nav.UP) -1 else 0
+            if (d != 0) { scroll = (scroll + d * 3).coerceIn(0, maxOf(0, licenseLines.size - licenseRows)); mainView.redraw() }
+            return
+        }
+        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size)
+        val next = LauncherNav.neighbour(hits, sel, dir)
+        if (next != sel) { sel = next; mainView.redraw() }
     }
 
     private fun mainTouch(action: Int, x: Int, y: Int): Boolean {
         if (page == Page.LICENSES) {
             when (action) {
                 MotionEvent.ACTION_DOWN -> dragY = y
-                MotionEvent.ACTION_MOVE -> if (dragY >= 0 && Math.abs(y - dragY) >= 6) { move(if (y < dragY) 1 else -1); dragY = y }
+                MotionEvent.ACTION_MOVE -> if (dragY >= 0 && Math.abs(y - dragY) >= 6) { move(if (y < dragY) Nav.DOWN else Nav.UP); dragY = y }
                 MotionEvent.ACTION_UP -> { if (dragY >= 0 && y >= 124 && Math.abs(y - dragY) < 6) back(); dragY = -1 }
             }
             return true
@@ -258,15 +264,17 @@ class LauncherActivity : Activity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         cover.trackKey(e)
-        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 || e.action == KeyEvent.ACTION_DOWN && (e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 || e.action == KeyEvent.ACTION_DOWN && (e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
             when (e.keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> { move(-1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { move(1); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { move(Nav.UP); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { move(Nav.DOWN); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { move(Nav.LEFT); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { move(Nav.RIGHT); return true }
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> { if (page != Page.LICENSES && !busy) entries.getOrNull(sel)?.act?.invoke(); return true }
                 KeyEvent.KEYCODE_BUTTON_B -> { if (page != Page.MAIN) back(); return true }
             }
         }
-        if (e.keyCode == KeyEvent.KEYCODE_BUTTON_A || e.keyCode == KeyEvent.KEYCODE_BUTTON_B || e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true
+        if (e.keyCode == KeyEvent.KEYCODE_BUTTON_A || e.keyCode == KeyEvent.KEYCODE_BUTTON_B || e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return true
         return super.dispatchKeyEvent(e)
     }
 
@@ -274,8 +282,9 @@ class LauncherActivity : Activity() {
         cover.trackMotion(ev)
         if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
             val y = ev.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_Y) else it }
-            val dir = if (y > 0.6f) 1 else if (y < -0.6f) -1 else 0
-            if (dir != navHatY) { navHatY = dir; if (dir != 0) move(dir) }
+            val x = ev.getAxisValue(MotionEvent.AXIS_HAT_X).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_X) else it }
+            val dir = if (y > 0.6f) Nav.DOWN else if (y < -0.6f) Nav.UP else if (x > 0.6f) Nav.RIGHT else if (x < -0.6f) Nav.LEFT else null
+            if (dir != navDir) { navDir = dir; if (dir != null) move(dir) }
             return true
         }
         return super.dispatchGenericMotionEvent(ev)
