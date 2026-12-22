@@ -3,7 +3,8 @@
     <!-- No network, no ads, no billing, no analytics, no updater. Game data comes from the user's own install through the file picker. -->
     <application
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Void Stranger"
         android:supportsRtl="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">

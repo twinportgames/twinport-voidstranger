@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Twinport icon art (Twin tiles). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#0A0A0A" android:pathData="M36,27h36v3h-36zM33,30h3v3h-3zM42,30h33v3h-33zM33,33h3v3h-3zM42,33h33v3h-33zM33,36h3v3h-3zM51,36h24v3h-24zM33,39h3v3h-3zM51,39h24v3h-24zM33,42h3v3h-3zM60,42h15v3h-15zM33,45h3v3h-3zM60,45h15v3h-15zM33,48h3v3h-3zM63,48h3v3h-3zM69,48h6v3h-6zM33,51h3v3h-3zM60,51h3v3h-3zM66,51h9v3h-9zM36,54h36v3h-36zM42,60h24v3h-24zM39,63h30v3h-30zM39,66h12v3h-12zM57,66h12v3h-12zM39,69h12v3h-12zM57,69h12v3h-12zM39,72h12v3h-12zM57,72h12v3h-12zM39,75h30v3h-30zM42,78h24v3h-24z" />
+    <path android:fillColor="#F2F0EA" android:pathData="M36,30h6v3h-6zM36,33h6v3h-6zM36,36h15v3h-15zM36,39h15v3h-15zM36,42h24v3h-24zM36,45h24v3h-24zM36,48h27v3h-27zM66,48h3v3h-3zM36,51h24v3h-24zM63,51h3v3h-3zM51,66h6v3h-6zM51,69h6v3h-6zM51,72h6v3h-6z" />
+</vector>
