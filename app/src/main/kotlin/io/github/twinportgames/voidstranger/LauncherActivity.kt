@@ -15,7 +15,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
-import io.github.twinportgames.core.CompanionPresentation
+import io.github.twinportgames.companionfocus.CompanionHost as CompanionCover
 import io.github.twinportgames.core.NativeView
 import io.github.twinportgames.core.Shades
 import io.github.twinportgames.core.wrap
@@ -54,7 +54,8 @@ class LauncherActivity : Activity() {
         }
     }
     private var compView: NativeView? = null
-    private var presentation: CompanionPresentation? = null
+    /** The launcher's own window on the second display and the focus guard (twinport-companion-focus): the bottom screen is ours while the launcher is in front. */
+    private lateinit var cover: CompanionCover
     private var look: Look = Look.load(null, shades)
     private var status = ""
     private var busy = false
@@ -90,6 +91,11 @@ class LauncherActivity : Activity() {
             it.hide(WindowInsets.Type.systemBars())
             it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        cover = CompanionCover(
+            this,
+            content = { p -> companionWindowView(p.context) },
+            onChanged = { showing -> if (!showing) { ui.removeCallbacks(tick); compView = null } },
+        )
         refresh()
         // Only the first intent of this process: an activity recreated later must not replay the debug extras.
         if (!debugIntentHandled) { debugIntentHandled = true; handleDebugImport(intent) }
@@ -97,20 +103,22 @@ class LauncherActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleDebugImport(intent) }
 
-    override fun onStart() { super.onStart(); showCompanion() }
-    override fun onStop() { super.onStop(); ui.removeCallbacks(tick); toy.abort(); presentation?.dismiss(); presentation = null; compView = null }
-    override fun onResume() { super.onResume(); shades = Shades.unpack(settings.lastPalette) ?: Shades.MONO; refresh() }
+    // The companion window is up from start to stop (gone after Home), and the game's takes over from it without a gap when Play starts.
+    override fun onStart() { super.onStart(); cover.onStart() }
+    override fun onResume() { super.onResume(); cover.onResume(); shades = Shades.unpack(settings.lastPalette) ?: Shades.MONO; refresh() }
+    override fun onPause() { super.onPause(); cover.onPause() }
+    override fun onStop() { super.onStop(); ui.removeCallbacks(tick); toy.abort(); cover.onStop() }
+    override fun onDestroy() { cover.onFinish(); super.onDestroy() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); cover.onWindowFocusChanged(hasFocus) }
+    override fun onTopResumedActivityChanged(isTop: Boolean) { super.onTopResumedActivityChanged(isTop); cover.onTopResumedActivityChanged(isTop) }
 
-    private fun showCompanion() {
-        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val display: Display = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).firstOrNull { it.displayId != Display.DEFAULT_DISPLAY } ?: return
-        presentation?.dismiss()
-        val p = CompanionPresentation(this, display)
-        val v = NativeView(p.context, Screens.COMP_W, Screens.COMP_H) { bm -> drawCompanion(bm) }
-        p.setContentView(v); p.show()
+    /** Called by the cover each time its window is built (start, display change, re-show): a fresh view every time. */
+    private fun companionWindowView(context: Context): NativeView {
+        val v = NativeView(context, Screens.COMP_W, Screens.COMP_H) { bm -> drawCompanion(bm) }
         v.onTouch = ::compTouch
-        presentation = p; compView = v
+        compView = v
         lastTick = android.os.SystemClock.uptimeMillis(); ui.removeCallbacks(tick); ui.postDelayed(tick, 33)
+        return v
     }
 
     // ---- state ----
@@ -249,6 +257,7 @@ class LauncherActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        cover.trackKey(e)
         if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 || e.action == KeyEvent.ACTION_DOWN && (e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
             when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> { move(-1); return true }
@@ -262,6 +271,7 @@ class LauncherActivity : Activity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        cover.trackMotion(ev)
         if (ev.source and InputDevice.SOURCE_JOYSTICK != 0 && ev.actionMasked == MotionEvent.ACTION_MOVE) {
             val y = ev.getAxisValue(MotionEvent.AXIS_HAT_Y).let { if (it == 0f) ev.getAxisValue(MotionEvent.AXIS_Y) else it }
             val dir = if (y > 0.6f) 1 else if (y < -0.6f) -1 else 0

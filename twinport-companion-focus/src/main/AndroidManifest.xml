@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- A normal permission (granted at install, no prompt): lets the app bring its own task back to the front, which moves the
+         controller's display focus back to the game (CompanionHost's focus guard). -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
+</manifest>

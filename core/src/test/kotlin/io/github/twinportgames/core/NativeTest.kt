@@ -12,6 +12,11 @@ class NativeTest {
         assertEquals(1, NativeScale.fit(256, 192, 100, 100)[0]) // never below one
     }
 
+    @Test fun nothingIsDrawnBeforeTheViewHasASize() {
+        assertTrue(!NativeScale.sized(0, 0)); assertTrue(!NativeScale.sized(1280, 0)); assertTrue(!NativeScale.sized(0, 960))
+        assertTrue(NativeScale.sized(1280, 960))
+    }
+
     @Test fun shadesRecolourTheFourGreyLevels() {
         val s = Shades(0xFF101010.toInt(), 0xFF202020.toInt(), 0xFF303030.toInt(), 0xFF404040.toInt())
         assertEquals(0xFF101010.toInt(), s.map(0xFF000000.toInt()))

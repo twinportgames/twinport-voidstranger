@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -40,6 +41,29 @@ interface CompanionHost {
     fun fpsEnabled(): Boolean
     /** The game picture as the player sees it, the 224 x 128 playfield at its own pixel size; null on failure. */
     fun captureGame(onResult: (NativeImage?) -> Unit)
+    /**
+     * Typing mode of the companion window (twinport-companion-focus): on while a note is typed, off on done, Back or a tap outside.
+     * Returns false when there is no companion window (the single-screen drawer), so the caller shows the keyboard itself.
+     */
+    fun setTextEntry(on: Boolean, editor: View?): Boolean
+}
+
+/** When the typing mode of the companion window changes. Pure, so the lifecycle of the notebook's WRITE tool is tested on the JVM. */
+object TextEntryRules {
+    /** A touch that lands on anything but the page while the WRITE tool is on ends the note; a tap on the page starts or moves one. */
+    fun touchCommits(editActive: Boolean, onPageWithWriteTool: Boolean): Boolean = editActive && !onPageWithWriteTool
+
+    /** The typing mode to switch to, or null if it stays as it is (a tap on another note moves the editor without toggling the keyboard). */
+    fun entryChange(wasOn: Boolean, nowOn: Boolean): Boolean? = if (wasOn == nowOn) null else nowOn
+}
+
+/** The note's edit view. Back while the keyboard is up goes to the keyboard first; this sees it before the keyboard does and ends the note instead. */
+private class NoteEdit(context: Context) : EditText(context) {
+    var onBack: (() -> Unit)? = null
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && onBack != null) { onBack?.invoke(); return true }
+        return super.onKeyPreIme(keyCode, event)
+    }
 }
 
 /**
@@ -80,7 +104,9 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private var live: MutableList<Float>? = null
 
     // text editing
-    private val edit = EditText(context)
+    private val edit = NoteEdit(context)
+    /** The companion window holds the keyboard (dual-screen); false in the drawer, where the activity's own window does. */
+    private var entryViaWindow = false
     private var editActive = false
     private var editNote: TextNote? = null
     private var editAt = floatArrayOf(0f, 0f)
@@ -96,6 +122,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         edit.apply {
             setSingleLine(false); imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
             alpha = 0.02f; visibility = View.GONE
+            onBack = { commitEdit(); nativeView.redraw() }
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable?) { nativeView.redraw() }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -206,21 +233,32 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     // ---- text ----
 
     private fun beginEdit(note: TextNote?, nx: Float, ny: Float) {
-        commitEdit()
+        val wasActive = editActive
+        commitEdit(keepEntry = true) // moving to another note keeps the keyboard up: no off and on
         editActive = true; editNote = note; editAt = floatArrayOf(nx, ny)
-        edit.setText(note?.text ?: ""); edit.visibility = View.VISIBLE
+        edit.setText(note?.text ?: ""); edit.visibility = View.VISIBLE // visible first: the typing mode posts requestFocus on it
         edit.requestFocus(); edit.setSelection(edit.text.length)
-        (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+        if (TextEntryRules.entryChange(wasActive, true) == true) entryOn()
         nativeView.redraw()
     }
 
-    private fun commitEdit() {
+    private fun entryOn() {
+        entryViaWindow = host.wide && host.setTextEntry(true, edit)
+        if (!entryViaWindow) (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun entryOff() {
+        if (entryViaWindow) { entryViaWindow = false; host.setTextEntry(false, null) }
+        else (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(edit.windowToken, 0)
+    }
+
+    private fun commitEdit(keepEntry: Boolean = false) {
         if (!editActive) return
         editActive = false
         val txt = edit.text.toString().trim()
         val note = editNote
         edit.visibility = View.GONE
-        (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(edit.windowToken, 0)
+        if (!keepEntry) entryOff()
         val p = page()
         if (p != null) {
             if (note != null) { if (txt.isEmpty()) p.removeNote(note) else p.editNote(note, txt) }
@@ -355,6 +393,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             MotionEvent.ACTION_DOWN -> { pressed = id; nativeView.redraw() }
             MotionEvent.ACTION_UP -> {
                 val was = pressed; pressed = null
+                // A tap that hits no button, or a button other than the page in WRITE, ends the note (the keyboard goes with it).
+                if (TextEntryRules.touchCommits(editActive, id == "page" && mode == Mode.EDIT && tool == Tool.WRITE)) commitEdit()
                 if (id != null && id == was) tap(id, x, y) else nativeView.redraw()
             }
             MotionEvent.ACTION_CANCEL -> { pressed = null; nativeView.redraw() }

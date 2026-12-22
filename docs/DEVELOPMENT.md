@@ -76,3 +76,9 @@ Every screen is one small canvas in the game's own pixel size, drawn pixel by pi
 - Duo check: launcher options column ("FPS COUNTER: OFF", "REMOVE GAME DATA") keeps at least 2 px of margin on the left on every page; the column shifts right when the widest label needs it.
 - Duo check: the notebook's "+" button shows a symmetric cross, not a bolt.
 - Duo check: in the notebook, WRITE a note, draw a stroke, tap UNDO: each tap removes the last action (note or stroke) in turn.
+- Duo check: the three focus modes (`adb shell settings get system screen_focus_lock` is 0 Auto, 1 locked top, 2 locked bottom; change it in the Retroid settings): in each, the pad drives the launcher menu and the game, also after a tap on the companion. Locked bottom: the companion window forwards the pad to the game, and the game does not pause.
+- Duo check: `adb shell dumpsys input | grep FocusedDisplayId` reads 0 after taps on the companion, on the lower screen's navigation bar and on the notebook buttons (in the Auto and top-lock modes).
+- Duo check: Home clears display 2 (no companion window left); coming back from Recents puts it back.
+- Duo check: Play from the launcher shows no Cocoon flash on the lower screen between the launcher's companion and the game's.
+- Duo check: the notebook's WRITE tool: tap the page, the keyboard comes up and stays up while typing; it goes away on DONE, on Back, and on a tap outside the page (a button or empty space). A tap on another note moves the editor without the keyboard blinking. The pad keeps driving the game while the keyboard is up.
+- Duo check: the companion's first frame (launcher and game, also after Home and back) is centred; the notepad never shows flush left for a moment.

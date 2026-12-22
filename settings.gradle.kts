@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "twinport-voidstranger"
-include(":app", ":engine", ":core")
+include(":app", ":engine", ":core", ":twinport-companion-focus")

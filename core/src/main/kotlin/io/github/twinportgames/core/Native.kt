@@ -160,6 +160,9 @@ class NativeBitmap(val w: Int, val h: Int) {
 /** Whole-number scale and centring of a [w] x [h] canvas in a [vw] x [vh] view. */
 object NativeScale {
     /** (scale, left, top), scale at least 1. */
+    /** True once a view has a real size: until then nothing may be drawn, or the canvas lands at the default scale flush left. */
+    fun sized(vw: Int, vh: Int) = vw > 0 && vh > 0
+
     fun fit(w: Int, h: Int, vw: Int, vh: Int): IntArray {
         val k = maxOf(1, minOf(vw / w, vh / h))
         return intArrayOf(k, (vw - w * k) / 2, (vh - h * k) / 2)
@@ -187,7 +190,9 @@ class NativeView(context: Context, val cw: Int, val ch: Int, private val render:
 
     init { isFocusable = false; isFocusableInTouchMode = false; setBackgroundColor(0xFF000000.toInt()) }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { geo = NativeScale.fit(cw, ch, w, h) }
+    private var sized = false
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { sized = NativeScale.sized(w, h); if (sized) geo = NativeScale.fit(cw, ch, w, h) }
 
     fun redraw() {
         render(canvasBits)
@@ -197,6 +202,7 @@ class NativeView(context: Context, val cw: Int, val ch: Int, private val render:
     }
 
     override fun onDraw(c: Canvas) {
+        if (!sized) return // the first frame waits until the view knows its size (the companion's notepad drew flush left for a moment)
         val b = bmp ?: run { redraw(); bmp } ?: return
         val k = geo[0]
         c.drawBitmap(b, null, Rect(geo[1], geo[2], geo[1] + cw * k, geo[2] + ch * k), paint)
