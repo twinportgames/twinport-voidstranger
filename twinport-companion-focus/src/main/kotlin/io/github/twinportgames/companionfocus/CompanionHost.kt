@@ -21,7 +21,8 @@ import android.view.WindowManager
  * that activity. Every activity of a port (launcher, browser, game) has one; see the README for the calls to forward.
  *
  * Cover: the companion is up from onStart to onStop and is dismissed when the activity finishes, so nothing of ours is left on
- * the second display after Home. Between two of our activities the incoming one takes the cover over without a gap.
+ * the second display after Home. Between two of our activities the incoming one takes the cover over without a gap: the
+ * outgoing window stays underneath until the incoming one has drawn its first frame (at most 500 ms, see [CoverOwners]).
  *
  * Focus guard: only while resumed. When the activity stops being the top resumed one (another display took the controller),
  * it brings its own task to the front again, which moves display focus back. It never acts after onPause, and not while the
@@ -70,7 +71,7 @@ class CompanionHost(
     var presentation: CompanionPresentation? = null
         private set
 
-    private val lifecycle = CoverLifecycle(object : CoverLifecycle.Cover {
+    private val lifecycle: CoverLifecycle = CoverLifecycle(object : CoverLifecycle.Cover {
         override fun show(): Boolean {
             val display = companionDisplay() ?: return false
             val p = CompanionPresentation(activity, display)
@@ -84,6 +85,8 @@ class CompanionHost(
                 p.setOnDismissListener { if (presentation === p) { presentation = null; coverLost("dismissed by the system") } }
                 p.show()
                 presentation = p
+                // show() only adds the window; its first frame comes later. An outgoing activity's cover waits for this.
+                p.window?.decorView?.viewTreeObserver?.registerFrameCommitCallback { if (presentation === p) lifecycle.onFirstFrame() }
                 log("companion shown on display ${display.displayId}")
                 true
             } catch (e: WindowManager.InvalidDisplayException) {
@@ -99,6 +102,8 @@ class CompanionHost(
             try { p.dismiss() } catch (e: IllegalArgumentException) { /* its display is already gone */ }
             log("companion dismissed")
         }
+
+        override fun yielded() = report()
     })
 
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -139,7 +144,7 @@ class CompanionHost(
 
     /** Call from onDestroy, and right after finish() if the cover should go at once. */
     fun onFinish() {
-        lifecycle.onFinish()
+        lifecycle.onFinish(destroyed = activity.isDestroyed)
         stopListening()
         handler.removeCallbacksAndMessages(null)
     }
@@ -293,5 +298,15 @@ class CompanionHost(
             MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
             MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS,
         )
+    }
+}
+
+/** The handoff timer of [CoverOwners.process]: its own main-thread handler, since a host clears its handler at onStop. */
+internal object MainThreadCoverTimer : CoverTimer {
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    override fun schedule(delayMs: Long, task: () -> Unit): () -> Unit {
+        val r = Runnable { task() }
+        handler.postDelayed(r, delayMs)
+        return { handler.removeCallbacks(r) }
     }
 }

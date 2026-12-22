@@ -103,56 +103,138 @@ class HeldKeys {
 /**
  * When one activity's cover (its companion window on the second display) is up. The cover is shown only while the app is in
  * front: from onStart to onStop, never after the activity finishes. Between two of our own activities (launcher to game) the
- * incoming one owns the cover: it shows its own first, then the outgoing one's is dismissed, so there is never a gap and never
- * two. Plain logic over a [Cover], so it is unit tested; CompanionHost supplies the real window.
+ * incoming one owns the cover, and the outgoing one's stays underneath until the incoming window has drawn its first frame
+ * (see [CoverOwners]): a window that was just shown has no pixels yet, so taking the old one down in the same call left the
+ * system's home screen visible for a frame or two. Plain logic over a [Cover], so it is unit tested; CompanionHost supplies
+ * the real window.
  */
 class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners = CoverOwners.process) {
     interface Cover {
         /** Puts the window up. False when there is no second display or the system refused. */
         fun show(): Boolean
         fun dismiss()
+        /** The window was taken down because another of our activities took the cover over (not by this activity's own stop). */
+        fun yielded() {}
     }
 
     var started = false; private set
     var resumed = false; private set
     var finished = false; private set
     var shown = false; private set
+    /** The window that is up has drawn a frame. Only a drawn cover lets the outgoing activity's cover go. */
+    var drawn = false; private set
 
     /** The focus guard acts only while resumed: never after onPause or onStop, so it never fights Home or Recents. */
     val guardActive: Boolean get() = resumed && !finished
 
+    /** Still entitled to a cover: started and not finishing. */
+    internal val wantsCover: Boolean get() = started && !finished
+
     fun onStart() { started = true; ensure() }
     fun onResume() { started = true; resumed = true; ensure() }
     fun onPause() { resumed = false }
-    fun onStop() { started = false; resumed = false; drop() }
-    /** finish() was called, or the activity is being destroyed. */
-    fun onFinish() { finished = true; started = false; resumed = false; drop() }
+    fun onStop() { started = false; resumed = false; drop(now = false) }
+    /**
+     * finish() was called, or the activity is being destroyed. [destroyed]: the window cannot outlive the activity, so it goes
+     * at once even in the middle of a handoff.
+     */
+    fun onFinish(destroyed: Boolean = false) { finished = true; started = false; resumed = false; drop(now = destroyed) }
 
     /** Shows the cover if it should be up and is not, and takes it over from another of our activities. True when it is up. */
     fun ensure(): Boolean {
         if (!started || finished) return false
-        if (!shown) shown = cover.show()
+        if (!shown) { drawn = false; shown = cover.show() }
         if (shown) owners.claim(this)
         return shown
     }
 
+    /** The window that is up has drawn its first frame (CompanionHost: the frame-commit callback of the new window). */
+    fun onFirstFrame() {
+        if (!shown || drawn) return
+        drawn = true
+        owners.firstFrame(this)
+    }
+
     /** The system took the window away (display removed or changed); [ensure] puts it back. */
-    fun onCoverLost() { shown = false; owners.release(this) }
+    fun onCoverLost() { shown = false; drawn = false; owners.release(this) }
 
     /** Takes the window down and puts it up again, to come back above anything that was started over it. */
-    fun reshow(): Boolean { if (shown) { cover.dismiss(); shown = false }; return ensure() }
+    fun reshow(): Boolean { if (shown) { cover.dismiss(); shown = false; drawn = false }; return ensure() }
 
-    private fun drop() { if (shown) { cover.dismiss(); shown = false }; owners.release(this) }
+    private fun drop(now: Boolean) {
+        // Handing over to an incoming cover that has not drawn yet: ours stays until it has (CoverOwners takes it down, at the latest
+        // after the timeout), or the second display would show the home screen in between.
+        if (!now && owners.isOutgoing(this)) return
+        if (shown) { cover.dismiss(); shown = false; drawn = false }
+        owners.release(this)
+    }
 
-    internal fun yieldCover() { if (shown) { cover.dismiss(); shown = false } }
+    internal fun yieldCover() { if (shown) { shown = false; drawn = false; cover.dismiss(); cover.yielded() } }
 }
 
-/** Which activity's cover is up: one per process, so two of our activities never both cover the second display. */
-class CoverOwners {
+/** Runs [task] once after [delayMs] unless the returned function is called first. The main thread's handler in the app, a fake in tests. */
+fun interface CoverTimer {
+    fun schedule(delayMs: Long, task: () -> Unit): () -> Unit
+}
+
+/**
+ * Which activity's cover is up, one per process, and the handoff between two of them. When an activity claims the cover while
+ * another's is up, the other becomes the **outgoing** one and keeps its window (underneath the new one) until the incoming cover
+ * reports its first frame plus [settleMs] (the frame is submitted, not yet on the glass), or until [timeoutMs] after the claim so
+ * a window that never draws cannot leave two covers up. The outgoing activity's own onStop inside that time does not take its
+ * window down. If the incoming cover goes away before it drew, the outgoing one keeps the cover if it is still started and loses
+ * it otherwise. An incoming activity with no cover (single-screen) never claims, so nothing here runs for it.
+ */
+class CoverOwners(private val timer: CoverTimer, private val timeoutMs: Long = HANDOFF_TIMEOUT_MS, private val settleMs: Long = HANDOFF_SETTLE_MS) {
     private var owner: CoverLifecycle? = null
-    fun claim(c: CoverLifecycle) { val old = owner; owner = c; if (old !== c) old?.yieldCover() }
-    fun release(c: CoverLifecycle) { if (owner === c) owner = null }
-    companion object { val process = CoverOwners() }
+    private var outgoing: CoverLifecycle? = null
+    private var cancel: (() -> Unit)? = null
+
+    fun isOutgoing(c: CoverLifecycle): Boolean = outgoing === c
+
+    fun claim(c: CoverLifecycle) {
+        if (owner === c) return
+        val old = owner; owner = c
+        if (outgoing === c) endHandoff(dismiss = false) // it came back (launcher restarted) before its successor drew
+        if (old == null || !old.shown) return
+        if (c.drawn) { old.yieldCover(); return }
+        endHandoff(dismiss = true) // only one cover waits underneath
+        outgoing = old
+        cancel = timer.schedule(timeoutMs) { cancel = null; endHandoff(dismiss = true) }
+    }
+
+    /** [c]'s window has drawn: the outgoing cover under it can go. */
+    fun firstFrame(c: CoverLifecycle) {
+        if (owner !== c || outgoing == null) return
+        cancel?.invoke(); cancel = null
+        if (settleMs <= 0) endHandoff(dismiss = true)
+        else cancel = timer.schedule(settleMs) { cancel = null; endHandoff(dismiss = true) }
+    }
+
+    /** [c]'s cover is down (stopped, finished or lost). */
+    fun release(c: CoverLifecycle) {
+        if (outgoing === c) endHandoff(dismiss = false)
+        if (owner !== c) return
+        owner = null
+        val o = outgoing ?: return
+        // The incoming cover went before the handoff completed: the outgoing activity keeps the cover if it is still in front.
+        val keeps = o.wantsCover
+        endHandoff(dismiss = !keeps)
+        if (keeps) owner = o
+    }
+
+    private fun endHandoff(dismiss: Boolean) {
+        cancel?.invoke(); cancel = null
+        val o = outgoing; outgoing = null
+        if (dismiss) o?.yieldCover()
+    }
+
+    companion object {
+        const val HANDOFF_TIMEOUT_MS = 500L
+        const val HANDOFF_SETTLE_MS = 50L
+        /** The process's owners, on the main thread's timer (first used from an activity's onStart). */
+        val process: CoverOwners by lazy { CoverOwners(MainThreadCoverTimer) }
+    }
 }
 
 
