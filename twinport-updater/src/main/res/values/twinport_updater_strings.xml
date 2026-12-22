@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="twinport_updater_auto_check">Automatic update check</string>
+    <string name="twinport_updater_include_test_builds">Include test builds</string>
+    <string name="twinport_updater_check_now">Check for updates now</string>
+    <string name="twinport_updater_managed_by">Updates managed by %s</string>
+</resources>

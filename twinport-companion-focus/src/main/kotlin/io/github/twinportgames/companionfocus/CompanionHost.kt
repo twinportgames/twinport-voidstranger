@@ -56,7 +56,8 @@ class CompanionHost(
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    // Lazy: system services are unavailable before Activity.onCreate, and hosts are often field initializers.
+    private val dm by lazy { activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager }
     private val held = HeldKeys()
     private val reshowLimit = RateLimit(5, 10_000)
     private val reclaimLimit = RateLimit(4, 10_000)

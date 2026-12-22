@@ -21,6 +21,8 @@ The 2026-12-22 incident's actual cause: the Duo's screen focus mode was **locked
 
 ```kotlin
 private val companion = CompanionHost(this, content = { p -> MyCompanionView(p.context) }, onChanged = { dual -> useDrawer(!dual) })
+// Safe as a field initializer: the host looks up system services lazily (first use is in onStart).
+// Versions up to 26f7b35 called getSystemService in the constructor, which throws before Activity.onCreate.
 override fun onStart() { super.onStart(); companion.onStart() }      override fun onStop() { super.onStop(); companion.onStop() }
 override fun onResume() { super.onResume(); companion.onResume() }   override fun onPause() { super.onPause(); companion.onPause() }
 override fun onDestroy() { companion.onFinish(); super.onDestroy() } override fun onWindowFocusChanged(f: Boolean) { super.onWindowFocusChanged(f); companion.onWindowFocusChanged(f) }
