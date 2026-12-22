@@ -50,13 +50,53 @@ object Screens {
     private const val RIGHT_EDGE = 108
     /** The least space left of the menu column, in canvas pixels. */
     const val MENU_MARGIN = 2
-    /** The longest list that leaves room for the logo under it. */
+    /** The longest list that leaves room for the logo under it; a longer list (the seven-item main page) gets the logo above it instead. */
     const val LOGO_MAX_ITEMS = 5
+    /** The menu column's width (the game's picture starts at x 112) and the lowest y a list may reach: the page diamond sits at y 134. */
+    private const val COLUMN_W = 112
+    private const val LIST_BOTTOM = 130
+    private const val LOGO_TOP = 2
+    private const val LOGO_GAP = 3
+
+    /** Where a list's rows start, how far apart they are and, for a long list with the real logo, where the logo goes (above the rows). */
+    class MenuLayout(val rowTop: Int, val rowH: Int, val logoY: Int?, val logoScale: Int)
+
+    /**
+     * The largest whole-number scale of a [logoW] x [logoH] logo that fits above [count] rows of [lineH] pixels without overlapping them or leaving the
+     * menu column, the rows kept at least [lineH] + 1 apart; 0 when even 1x does not fit. Canvas pixels: the canvas itself is shown at a whole-number
+     * scale in every window (NativeScale), so the layout is the same at 1920x1080 and at the smallest window.
+     */
+    fun logoScale(logoW: Int, logoH: Int, count: Int, lineH: Int): Int {
+        if (logoW <= 0 || logoH <= 0) return 0
+        val rows = (count - 1).coerceAtLeast(0) * (lineH + 1) + lineH
+        val byWidth = (COLUMN_W - 2 * MENU_MARGIN) / logoW
+        val byHeight = (LIST_BOTTOM - LOGO_TOP - LOGO_GAP - rows) / logoH
+        return minOf(byWidth, byHeight).coerceAtLeast(0)
+    }
+
+    /** [logo] is the real logo when there is one; a list of more than [LOGO_MAX_ITEMS] rows then moves down and tightens to make room for it. */
+    fun menuLayout(count: Int, lineH: Int, logo: NativeImage?): MenuLayout {
+        val k = if (logo != null && count > LOGO_MAX_ITEMS) logoScale(logo.w, logo.h, count, lineH) else 0
+        if (k == 0) return MenuLayout(ROW_TOP, ROW_H, null, 0)
+        val top = LOGO_TOP + logo!!.h * k + LOGO_GAP
+        return MenuLayout(top, ((LIST_BOTTOM - top - lineH) / (count - 1)).coerceIn(lineH + 1, ROW_H), LOGO_TOP, k)
+    }
+
+    /** [img] with every pixel repeated [k] x [k] times (nearest neighbour, so the pixel art stays crisp). */
+    fun scaled(img: NativeImage, k: Int): NativeImage {
+        if (k <= 1) return img
+        val out = NativeImage(img.w * k, img.h * k)
+        for (y in 0 until out.h) for (x in 0 until out.w) out.pixels[y * out.w + x] = img.pixels[(y / k) * img.w + x / k]
+        return out
+    }
 
     /** The x the menu column's right edge sits at: [RIGHT_EDGE], pushed right when the widest label would pass the left margin. */
     fun menuRightEdge(font: NativeFont, items: List<Item>): Int = maxOf(RIGHT_EDGE, MENU_MARGIN + (items.maxOfOrNull { font.width(it.label) } ?: 0))
 
-    fun menuHits(count: Int): List<Hit> = List(count) { Hit(0, ROW_TOP - 2 + it * ROW_H, 112, ROW_H, it.toString()) }
+    fun menuHits(count: Int, lineH: Int = 12, logo: NativeImage? = null): List<Hit> {
+        val l = menuLayout(count, lineH, logo)
+        return List(count) { Hit(0, l.rowTop - 2 + it * l.rowH, COLUMN_W, l.rowH, it.toString()) }
+    }
 
     /** Items right-aligned in a column on the left, the game's menu picture on the right, the page diamond bottom left. */
     fun menu(bm: NativeBitmap, look: Look, items: List<Item>, selected: Int, status: String?) {
@@ -64,12 +104,17 @@ object Screens {
         bm.clear(s.bg)
         look.art?.girl?.let { bm.blit(it, 112, 0, s) }
         val edge = menuRightEdge(look.font, items)
+        val title = look.art?.title
+        val l = menuLayout(items.size, look.font.lineHeight, title)
         items.forEachIndexed { i, it ->
-            look.font.drawRight(bm, edge, ROW_TOP + i * ROW_H, it.label, if (i == selected && it.enabled) s.ink else s.dim)
+            look.font.drawRight(bm, edge, l.rowTop + i * l.rowH, it.label, if (i == selected && it.enabled) s.ink else s.dim)
         }
         look.art?.diamond?.let { bm.blit(it, 4, 134, s) }
-        // The real logo under a short list (the seven-item main page has no room; the companion shows it there).
-        if (items.size <= LOGO_MAX_ITEMS) look.art?.title?.let { bm.blit(it, maxOf(MENU_MARGIN, edge - it.w), ROW_TOP + items.size * ROW_H + 10, s) }
+        // The real logo: above a long list (the seven-item main page, tightened to fit), under a short one.
+        if (title != null) {
+            if (l.logoY != null) { val big = scaled(title, l.logoScale); bm.blit(big, maxOf(MENU_MARGIN, edge - big.w), l.logoY, s) }
+            else if (items.size <= LOGO_MAX_ITEMS) bm.blit(title, maxOf(MENU_MARGIN, edge - title.w), ROW_TOP + items.size * ROW_H + 10, s)
+        }
         look.font.drawRight(bm, 220, 128, status ?: VERSION_TAG, s.dim)
     }
 

@@ -240,7 +240,7 @@ class LauncherActivity : Activity() {
             if (d != 0) { scroll = (scroll + d * 3).coerceIn(0, maxOf(0, licenseLines.size - licenseRows)); mainView.redraw() }
             return
         }
-        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size)
+        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size, look.font.lineHeight, look.art?.title)
         val next = LauncherNav.neighbour(hits, sel, dir)
         if (next != sel) { sel = next; mainView.redraw() }
     }
@@ -255,7 +255,7 @@ class LauncherActivity : Activity() {
             return true
         }
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_DOWN) return true
-        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size)
+        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size, look.font.lineHeight, look.art?.title)
         val h = hits.firstOrNull { it.contains(x, y) } ?: return true
         val i = h.id.toInt()
         if (action == MotionEvent.ACTION_DOWN) { sel = i; mainView.redraw() } else if (sel == i) entries[i].act()
