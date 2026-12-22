@@ -365,8 +365,8 @@ class NotebookView(
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(e.windowToken, 0)
         val page = notebook.current
         if (page != null) {
-            if (note != null) { if (txt.isEmpty()) page.texts.remove(note) else note.text = txt }
-            else if (txt.isNotEmpty()) page.texts.add(TextNote(editX, editY, txt, palette[colorIdx]))
+            if (note != null) { if (txt.isEmpty()) page.removeNote(note) else page.editNote(note, txt) }
+            else if (txt.isNotEmpty()) page.addNote(TextNote(editX, editY, txt, palette[colorIdx]))
             // keep the note inside the page: about 0.032 of the page width per character
             (note ?: page.texts.lastOrNull())?.let { it.x = it.x.coerceAtMost((1f - it.text.length * 0.032f - 0.02f).coerceAtLeast(0f)) }
         }

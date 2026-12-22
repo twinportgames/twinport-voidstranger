@@ -23,25 +23,66 @@ class NotebookPage(val id: String, val tag: String?, val createdAt: Long) {
     var native = false
     val strokes = mutableListOf<Stroke>()
     val texts = mutableListOf<TextNote>()
-    private val redoStack = mutableListOf<Stroke>()
+    /** One undoable step: strokes (pen, eraser) and text notes share this stack, so undo takes back whatever was done last. */
+    private class Step(val undo: () -> Unit, val redo: () -> Unit)
+    private val history = mutableListOf<Step>()
+    private val redoStack = mutableListOf<Step>()
 
     val snapshotFile get() = "$id.snap.png"
     val inkFile get() = "$id.ink.png"
 
-    val canUndo get() = strokes.isNotEmpty()
+    /** Strokes and notes loaded from disk have no steps; they are taken back newest stroke first, then notes. */
+    val canUndo get() = history.isNotEmpty() || strokes.isNotEmpty() || texts.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
-    fun addStroke(s: Stroke) { strokes.add(s); redoStack.clear() }
+    private fun record(step: Step) { history.add(step); redoStack.clear() }
+
+    fun addStroke(s: Stroke) {
+        strokes.add(s)
+        record(Step({ strokes.remove(s) }, { strokes.add(s) }))
+    }
+
+    /** Puts a new text note on the page as one undoable step. */
+    fun addNote(n: TextNote) {
+        texts.add(n)
+        record(Step({ texts.remove(n) }, { texts.add(n) }))
+    }
+
+    /** Changes the text of [n] as one undoable step. */
+    fun editNote(n: TextNote, text: String) {
+        val old = n.text
+        if (old == text) return
+        n.text = text
+        record(Step({ n.text = old }, { n.text = text }))
+    }
+
+    /** Removes [n] as one undoable step; it comes back in its old place on undo. */
+    fun removeNote(n: TextNote) {
+        val at = texts.indexOf(n)
+        if (at < 0) return
+        texts.removeAt(at)
+        record(Step({ texts.add(at.coerceAtMost(texts.size), n) }, { texts.remove(n) }))
+    }
 
     fun undo(): Boolean {
-        if (strokes.isEmpty()) return false
-        redoStack.add(strokes.removeAt(strokes.size - 1))
+        val step = history.removeLastOrNull() ?: loadedStep() ?: return false
+        step.undo()
+        redoStack.add(step)
         return true
     }
 
+    /** A step for the newest stroke, else the newest note, that came from disk. */
+    private fun loadedStep(): Step? {
+        val s = strokes.lastOrNull()
+        if (s != null) return Step({ strokes.remove(s) }, { strokes.add(s) })
+        val n = texts.lastOrNull() ?: return null
+        return Step({ texts.remove(n) }, { texts.add(n) })
+    }
+
     fun redo(): Boolean {
-        if (redoStack.isEmpty()) return false
-        strokes.add(redoStack.removeAt(redoStack.size - 1))
+        val step = redoStack.removeLastOrNull() ?: return false
+        step.redo()
+        history.add(step)
         return true
     }
 

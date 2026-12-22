@@ -42,6 +42,11 @@ object Screens {
     const val ROW_H = 16
     private const val ROW_TOP = 10
     private const val RIGHT_EDGE = 108
+    /** The least space left of the menu column, in canvas pixels. */
+    const val MENU_MARGIN = 2
+
+    /** The x the menu column's right edge sits at: [RIGHT_EDGE], pushed right when the widest label would pass the left margin. */
+    fun menuRightEdge(font: NativeFont, items: List<Item>): Int = maxOf(RIGHT_EDGE, MENU_MARGIN + (items.maxOfOrNull { font.width(it.label) } ?: 0))
 
     fun menuHits(count: Int): List<Hit> = List(count) { Hit(0, ROW_TOP - 2 + it * ROW_H, 112, ROW_H, it.toString()) }
 
@@ -50,11 +55,19 @@ object Screens {
         val s = look.shades
         bm.clear(s.bg)
         look.art?.girl?.let { bm.blit(it, 112, 0, s) }
+        val edge = menuRightEdge(look.font, items)
         items.forEachIndexed { i, it ->
-            look.font.drawRight(bm, RIGHT_EDGE, ROW_TOP + i * ROW_H, it.label, if (i == selected && it.enabled) s.ink else s.dim)
+            look.font.drawRight(bm, edge, ROW_TOP + i * ROW_H, it.label, if (i == selected && it.enabled) s.ink else s.dim)
         }
         look.art?.diamond?.let { bm.blit(it, 4, 134, s) }
         look.font.drawRight(bm, 220, 128, status ?: VERSION_TAG, s.dim)
+    }
+
+    /** A plus drawn as a symmetric cross, [arm] pixels each side of a [thick]-pixel centre, centred on [cx], [cy]. (The game's own font draws "+" as a bolt.) */
+    fun plus(bm: NativeBitmap, cx: Int, cy: Int, color: Int, arm: Int = 4, thick: Int = 3) {
+        val half = thick / 2
+        bm.rect(cx - arm - half, cy - half, 2 * arm + thick, thick, color)
+        bm.rect(cx - half, cy - arm - half, thick, 2 * arm + thick, color)
     }
 
     // ---- the original-pixels screen (before the game files exist, or when they are damaged) ----

@@ -70,3 +70,9 @@ Every screen is one small canvas in the game's own pixel size, drawn pixel by pi
 ## Test builds beside the real app
 
 `scripts/build.sh -PtwinportIdSuffix=.nbvs assembleDebug` builds a debuggable copy with another application id, so first-run screens can be tested on a device without touching the real app's data (the installed real app is not debuggable and a debug-signed build cannot replace it). Uninstall the copy afterwards.
+
+## Duo check (2026-12-22 fixes, not yet checked on the Duo)
+
+- Duo check: launcher options column ("FPS COUNTER: OFF", "REMOVE GAME DATA") keeps at least 2 px of margin on the left on every page; the column shifts right when the widest label needs it.
+- Duo check: the notebook's "+" button shows a symmetric cross, not a bolt.
+- Duo check: in the notebook, WRITE a note, draw a stroke, tap UNDO: each tap removes the last action (note or stroke) in turn.

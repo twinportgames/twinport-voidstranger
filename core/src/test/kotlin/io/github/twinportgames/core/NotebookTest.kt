@@ -85,6 +85,32 @@ class NotebookTest {
         assertFalse(p.undo())
     }
 
+    @Test fun undoTakesBackTextNotesAndStrokesInOrder() {
+        val p = NotebookPage("a", null, 0)
+        val s1 = Stroke(1, 0, false, listOf(0f, 0f, 1f, 1f))
+        val n1 = TextNote(0.1f, 0.1f, "HI", 3)
+        val s2 = Stroke(2, 1, true, listOf(0.5f, 0.5f))
+        p.addStroke(s1); p.addNote(n1); p.addStroke(s2)
+        p.editNote(n1, "HELLO")
+        assertTrue(p.undo()); assertEquals("HI", n1.text)
+        assertTrue(p.undo()); assertEquals(listOf(s1), p.strokes)
+        assertTrue(p.undo()); assertTrue(p.texts.isEmpty()); assertEquals(listOf(s1), p.strokes)
+        assertTrue(p.redo()); assertEquals(listOf(n1), p.texts)
+        assertTrue(p.undo()); assertTrue(p.undo()); assertFalse(p.canUndo)
+        p.addNote(n1); p.removeNote(n1)
+        assertTrue(p.texts.isEmpty())
+        assertTrue(p.undo()); assertEquals(listOf(n1), p.texts)
+    }
+
+    @Test fun loadedNotesCanBeUndoneAfterLoadedStrokes() {
+        val p = NotebookPage("a", null, 0)
+        p.strokes.add(Stroke(1, 0, false, listOf(0f, 0f))); p.texts.add(TextNote(0f, 0f, "X", 1))
+        assertTrue(p.canUndo)
+        assertTrue(p.undo()); assertTrue(p.strokes.isEmpty()); assertEquals(1, p.texts.size)
+        assertTrue(p.undo()); assertTrue(p.texts.isEmpty())
+        assertFalse(p.undo())
+    }
+
     @Test fun referencedFilesListOnlyLayersThatExist() {
         val b = book()
         b.addPage(null).hasSnapshot = true

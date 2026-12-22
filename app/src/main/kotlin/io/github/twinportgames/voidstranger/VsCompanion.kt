@@ -223,8 +223,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         (edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(edit.windowToken, 0)
         val p = page()
         if (p != null) {
-            if (note != null) { if (txt.isEmpty()) p.texts.remove(note) else note.text = txt }
-            else if (txt.isNotEmpty()) p.texts.add(TextNote(editAt[0], editAt[1], txt, inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]))
+            if (note != null) { if (txt.isEmpty()) p.removeNote(note) else p.editNote(note, txt) }
+            else if (txt.isNotEmpty()) p.addNote(TextNote(editAt[0], editAt[1], txt, inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]))
         }
         editNote = null; changed()
     }
@@ -291,8 +291,11 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private fun button(bm: NativeBitmap, box: Hit, label: String, on: Boolean = false, enabled: Boolean = true) {
         val s = shades; val f = look.font
         val down = pressed == box.id
-        if (on || down) { bm.rect(box.x, box.y, box.w, box.h, s.ink); f.drawCentered(bm, box.x + box.w / 2, box.y + 2, label, s.bg) }
-        else { bm.brackets(box.x, box.y, box.w, box.h, s.dim, 5); f.drawCentered(bm, box.x + box.w / 2, box.y + 2, label, if (enabled) s.ink else s.dim) }
+        val fg: Int
+        if (on || down) { bm.rect(box.x, box.y, box.w, box.h, s.ink); fg = s.bg }
+        else { bm.brackets(box.x, box.y, box.w, box.h, s.dim, 5); fg = if (enabled) s.ink else s.dim }
+        if (label == "+") Screens.plus(bm, box.x + box.w / 2, box.y + box.h / 2, fg)
+        else f.drawCentered(bm, box.x + box.w / 2, box.y + 2, label, fg)
     }
 
     private fun drawBrowse(bm: NativeBitmap, p: NotebookPage?) {

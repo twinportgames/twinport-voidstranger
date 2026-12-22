@@ -35,4 +35,30 @@ class ScreensTest {
         assertTrue(bm.pixels.count { it == Shades.MONO.mid } > 300)
         png(bm, 4, "preimport_companion.png")
     }
+
+    @Test fun menuEntriesStayInsideTheCanvasWithMargin() {
+        val labels = listOf("PLAY", "IMPORT", "VERIFY FILES", "EXPORT SAVES", "IMPORT SAVES", "SETTINGS", "LICENSES", "IMPORT FOLDER", "IMPORT ZIP",
+            "FPS COUNTER: OFF", "STEPS COUNTER: OFF", "REMOVE GAME DATA", "TAP AGAIN: DELETE", "BACK", "CONTINUE", "CANCEL")
+        val items = labels.map { Item(it) }
+        // all at once (the widest sets the edge) and each page-sized list alone
+        for (list in listOf(items) + items.map { listOf(it) }) {
+            val bm = NativeBitmap(Screens.MAIN_W, Screens.MAIN_H)
+            Screens.menu(bm, look, list, 0, null)
+            val edge = Screens.menuRightEdge(look.font, list)
+            for (it in list) assertTrue(it.label, edge - look.font.width(it.label) >= Screens.MENU_MARGIN)
+            // nothing is drawn in the margin columns of the menu rows (the status line sits lower)
+            for (y in 0 until 128) for (x in 0 until Screens.MENU_MARGIN) assertTrue("$x,$y", bm.pixels[y * bm.w + x] == Shades.MONO.bg)
+        }
+    }
+
+    @Test fun plusIsASymmetricCross() {
+        val bm = NativeBitmap(21, 21)
+        Screens.plus(bm, 10, 10, 1)
+        for (y in 0 until 21) for (x in 0 until 21) {
+            assertTrue("mirror x $x,$y", bm.pixels[y * 21 + x] == bm.pixels[y * 21 + (20 - x)])
+            assertTrue("mirror y $x,$y", bm.pixels[y * 21 + x] == bm.pixels[(20 - y) * 21 + x])
+            assertTrue("diagonal $x,$y", bm.pixels[y * 21 + x] == bm.pixels[x * 21 + y])
+        }
+        assertTrue(bm.pixels.count { it == 1 } == 8 * 3 * 2 + 9)
+    }
 }
