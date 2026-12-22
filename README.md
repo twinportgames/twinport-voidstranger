@@ -75,6 +75,10 @@ The launcher's **LICENSES** button shows the licence texts of the third-party co
 
 The screenshots show Void Stranger running, all from the very start of the game (the opening prompt and the first floor, B001). The game's art, music and everything else in it belong to System Erasure and its creators. **This app ships none of it**: it contains no game files and no game art, and the game data on your device is only what you imported from your own copy.
 
+## Runner note
+
+The runner's bitwise operators now work on 64-bit integers as GameMaker's do (patches 0013 and 0014, a native test in `tests/native/run_bitwise_test.sh` inside the Butterscotch checkout). Behaviour that depends on random numbers, or on any other bitwise arithmetic, may change slightly: it now matches the PC game.
+
 ## Credits
 
 - **Void Stranger** by System Erasure (not included).

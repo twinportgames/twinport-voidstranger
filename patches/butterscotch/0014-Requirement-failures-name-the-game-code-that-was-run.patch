@@ -1,0 +1,131 @@
+From 35fd6ef9046042919e1f3a322499180189885933 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:20:49 +0100
+Subject: [PATCH 31/32] Requirement failures name the game code that was
+ running (Twinport)
+
+Before abort() the VM logs the code entry, its self instance and object, the event's
+object, the bytecode offset and up to eight callers, so a crash report says where in
+the game the failure happened. The hook is a weak symbol, so tools that do not link
+the VM still build; ip is now also synced at variable writes.
+---
+ src/utils.h | 13 +++++++++++++
+ src/vm.c    | 36 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+)
+
+diff --git a/src/utils.h b/src/utils.h
+index 763b9f5..cb2a274 100644
+--- a/src/utils.h
++++ b/src/utils.h
+@@ -58,14 +58,25 @@ typedef DWORD (WINAPI *DiscardVirtualMemory_t)(PVOID, size_t);
+     do { \
+         if (!(condition)) { \
+         logError("Requirement failed at %s:%d\n", __FILE__, __LINE__); \
++        BS_LOG_ABORT_CONTEXT(); \
+         abort(); \
+     } \
+ } while (0)
+ 
++// Defined by the VM (vm.c): logs the code entry, object and bytecode offset that were running, right before an abort, so a
++// crash report names the game code involved. Weak, so tools that do not link the VM still build (Twinport).
++#if defined(__GNUC__) || defined(__clang__)
++__attribute__((weak)) void Butterscotch_logAbortContext(void);
++#define BS_LOG_ABORT_CONTEXT() do { if (Butterscotch_logAbortContext) Butterscotch_logAbortContext(); } while (0)
++#else
++#define BS_LOG_ABORT_CONTEXT() do { } while (0)
++#endif
++
+ #define requireMessage(condition, message) \
+     do { \
+         if (!(condition)) { \
+         logError("Requirement failed at %s:%d: %s\n", __FILE__, __LINE__, message); \
++        BS_LOG_ABORT_CONTEXT(); \
+         abort(); \
+ 	} \
+ } while (0)
+@@ -79,12 +90,14 @@ static inline void requireMessageFormatted(const char *file, int line, bool cond
+     vLogError(fmt, args);
+     va_end(args);
+     logError("\n");
++    BS_LOG_ABORT_CONTEXT();
+     abort();
+ }
+ 
+ static inline void* requireNotNullFunction(void* ptr, const char* file, int line, const char* name) {
+     if (!ptr) {
+         logError("%s:%d: requireNotNull failed: '%s'\n", file, line, name);
++        BS_LOG_ABORT_CONTEXT();
+         abort();
+     }
+     return ptr;
+diff --git a/src/vm.c b/src/vm.c
+index 2f74ebc..bdd7609 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -230,6 +230,39 @@ static void cowForkSlotForModificationIfNeeded(VMContext* ctx, RValue* slot) {
+     slot->ownsReference = true;
+ }
+ 
++// ===[ Abort context (Twinport) ]===
++// The VM whose state is logged when a requirement fails (see BS_LOG_ABORT_CONTEXT in utils.h). One VM per process.
++static VMContext* gAbortContextVM = nullptr;
++
++static const char* abortContextObjectName(DataWin* dataWin, int32_t objectIndex) {
++    if (objectIndex < 0 || (uint32_t) objectIndex >= dataWin->objt.count) return objectIndex == STRUCT_OBJECT_INDEX ? "<struct>" : "<none>";
++    return dataWin->objt.objects[objectIndex].name;
++}
++
++// Logs the code entry that was running, its self instance and object, the bytecode offset and the chain of callers.
++// Called right before abort(), so it only reads, and stops at the first thing that looks wrong.
++void Butterscotch_logAbortContext(void) {
++    VMContext* ctx = gAbortContextVM;
++    static bool running = false;
++    if (ctx == nullptr || running || ctx->dataWin == nullptr) return;
++    running = true;
++    DataWin* dataWin = ctx->dataWin;
++    int depth = 0;
++    for (CallFrame* frame = ctx->currentCallFrame; frame != nullptr && depth < 8; frame = frame->parent, depth++) {
++        const char* code = frame->codeIndex < dataWin->code.count ? dataWin->code.entries[frame->codeIndex].name : "<unknown code>";
++        Instance* self = frame->self;
++        if (depth == 0) {
++            // ip is synced at calls, branches and variable writes, so it is just past the failing instruction or a little before it.
++            logError("  in %s at bytecode offset ~0x%04X, self %s (instance %u), event of %s\n", code, (unsigned) ctx->ip,
++                     self != nullptr ? abortContextObjectName(dataWin, self->objectIndex) : "<none>", self != nullptr ? (unsigned) self->instanceId : 0u,
++                     abortContextObjectName(dataWin, frame->eventObjectIndex));
++        } else {
++            logError("  called from %s, self %s\n", code, self != nullptr ? abortContextObjectName(dataWin, self->objectIndex) : "<none>");
++        }
++    }
++    running = false;
++}
++
+ // Write array[index] = val with CoW semantics. Always makes an independent copy of val, caller retains ownership and must RValue_free(&val) when done.
+ // `slot` is the RValue* holding the array (e.g. &globalVars[id], &inst->selfVars[..].value, &localVars[slot]).
+ // Returns the (possibly newly-forked) GMLArray* now in *slot.
+@@ -3024,6 +3057,7 @@ static RValue executeBytecodeInstructions(VMContext* ctx, CodeEntry* code) {
+ 
+             // Pop instructions
+             case OP_POP: {
++                VM_SYNC_IP(); // so an abort inside a variable write can name the bytecode offset
+                 uint8_t type1 = OpWord_type1(opword);
+                 uint32_t varRef = resolveVarOperand(extraData);
+                 uint8_t varType = (uint8_t) ((varRef >> 24) & 0xF8);
+@@ -3626,6 +3660,7 @@ VMContext* VM_create(DataWin* dataWin) {
+ 
+     logInfo("VM: Initialized with %u functions mapped\n", (uint32_t) shlen(ctx->codeIndexByName));
+ 
++    gAbortContextVM = ctx;
+     return ctx;
+ }
+ 
+@@ -4333,6 +4368,7 @@ BuiltinFunc VM_findBuiltin(VMContext* ctx, const char* name) {
+ 
+ void VM_free(VMContext* ctx) {
+     if (ctx == nullptr) return;
++    if (gAbortContextVM == ctx) gAbortContextVM = nullptr;
+ 
+     // Reset mutable runtime state
+     VM_reset(ctx);
+-- 
+2.50.1 (Apple Git-155)
+

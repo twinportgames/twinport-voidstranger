@@ -1,0 +1,232 @@
+From b34bc5f71c82eadae01e2fded2b8fb8cb9b4b517 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 15:19:59 +0100
+Subject: [PATCH 30/32] Bitwise operators work on 64-bit integers, as in
+ GameMaker (Twinport)
+
+& | ^ << >> ~ were done in 32 bits, so (x & 0xFFFF0000) >> 16 and
+((a & 0xFFFF) << 16) & 0xFFFFFFFF came out negative whenever bit 31 was set.
+A game's own random number generator built from them returned negative numbers;
+in UFO 50 the library's random sort then shuffled with negative list positions and
+wrote randSortOrder[-1], which aborted the runner. Operands typed int32 on both
+sides keep 32-bit wrap-around. Native test: tests/native/run_bitwise_test.sh.
+---
+ src/gml_bitwise.h                | 41 ++++++++++++++++++++++++++
+ src/vm.c                         | 41 +++++++++++++++++++++-----
+ tests/native/bitwise_test.c      | 50 ++++++++++++++++++++++++++++++++
+ tests/native/run_bitwise_test.sh |  7 +++++
+ 4 files changed, 131 insertions(+), 8 deletions(-)
+ create mode 100644 src/gml_bitwise.h
+ create mode 100644 tests/native/bitwise_test.c
+ create mode 100755 tests/native/run_bitwise_test.sh
+
+diff --git a/src/gml_bitwise.h b/src/gml_bitwise.h
+new file mode 100644
+index 0000000..75bc78b
+--- /dev/null
++++ b/src/gml_bitwise.h
+@@ -0,0 +1,41 @@
++#ifndef _BS_GML_BITWISE_H_
++#define _BS_GML_BITWISE_H_
++
++#include <stdint.h>
++#include <stdbool.h>
++
++// GML's bitwise operators (& | ^ << >> ~) work on 64-bit integers: GameMaker converts both operands to int64 unless both are
++// typed int32 in the bytecode. Doing them in 32 bits loses the upper half, e.g. (x & 0xFFFF0000) >> 16 and
++// ((a & 0xFFFF) << 16) & 0xFFFFFFFF come out negative whenever bit 31 is set. A game's own random number generator built from
++// such expressions then returns negative numbers, and list or array indices derived from them end up at -1 (Twinport, UFO 50).
++// Plain functions, no VM types, so tests/native/bitwise_test.c can check them with the system compiler.
++
++typedef enum { GML_BIT_AND, GML_BIT_OR, GML_BIT_XOR, GML_BIT_SHL, GML_BIT_SHR } GMLBitOp;
++
++static inline int64_t GMLBitwise_apply64(GMLBitOp op, int64_t a, int64_t b) {
++    switch (op) {
++        case GML_BIT_AND: return a & b;
++        case GML_BIT_OR:  return a | b;
++        case GML_BIT_XOR: return a ^ b;
++        // A shift by 64 or more, or by a negative count, is undefined in C. GameMaker gives 0 (or -1 for a negative value shifted right).
++        case GML_BIT_SHL: return (b < 0 || b >= 64) ? 0 : (int64_t) ((uint64_t) a << b);
++        case GML_BIT_SHR: return (b < 0 || b >= 64) ? (a < 0 ? -1 : 0) : (a >> b);
++    }
++    return 0;
++}
++
++// Two operands the bytecode types as int32 keep 32-bit wrap-around, as in GameMaker.
++static inline int32_t GMLBitwise_apply32(GMLBitOp op, int32_t a, int32_t b) {
++    switch (op) {
++        case GML_BIT_AND: return a & b;
++        case GML_BIT_OR:  return a | b;
++        case GML_BIT_XOR: return a ^ b;
++        case GML_BIT_SHL: return (b < 0 || b >= 32) ? 0 : (int32_t) ((uint32_t) a << b);
++        case GML_BIT_SHR: return (b < 0 || b >= 32) ? (a < 0 ? -1 : 0) : (a >> b);
++    }
++    return 0;
++}
++
++static inline bool GMLBitwise_fitsInt32(int64_t v) { return v >= INT32_MIN && v <= INT32_MAX; }
++
++#endif
+diff --git a/src/vm.c b/src/vm.c
+index f85ce06..2f74ebc 100644
+--- a/src/vm.c
++++ b/src/vm.c
+@@ -1,5 +1,6 @@
+ #include "vm.h"
+ #include "vm_builtins.h"
++#include "gml_bitwise.h"
+ #include "instance.h"
+ #include "runner.h"
+ #include "binary_utils.h"
+@@ -1599,22 +1600,40 @@ static void handleMod(VMContext* ctx, OpWord opword) {
+     stackPushTyped(ctx, RValue_makeReal(result), OpWord_type2(opword));
+ }
+ 
++// Bitwise operators are 64-bit in GML unless the bytecode types both operands as int32 (see gml_bitwise.h). A result that fits
++// 32 bits, from operands that were not int64, stays an int32 value as before, so only the cases that used to be cut off change.
++#ifdef NO_RVALUE_INT64
+ #define SIMPLE_BYTECODE_BITWISE_OPERATION(op) \
+     int32_t b = stackPopInt32(ctx); \
+     int32_t a = stackPopInt32(ctx); \
+-    int32_t result = a op b; \
++    int32_t result = GMLBitwise_apply32(op, a, b); \
+     stackPushTyped(ctx, RValue_makeInt32(result), OpWord_type2(opword))
++#else
++#define SIMPLE_BYTECODE_BITWISE_OPERATION(op) \
++    RValue rb = stackPop(ctx); \
++    RValue ra = stackPop(ctx); \
++    uint8_t resultType = OpWord_type2(opword); \
++    if (OpWord_type1(opword) == GML_TYPE_INT32 && resultType == GML_TYPE_INT32 && ra.type != RVALUE_INT64 && rb.type != RVALUE_INT64) { \
++        stackPushTyped(ctx, RValue_makeInt32(GMLBitwise_apply32(op, RValue_toInt32(ra), RValue_toInt32(rb))), resultType); \
++    } else { \
++        bool wide = ra.type == RVALUE_INT64 || rb.type == RVALUE_INT64; \
++        int64_t result = GMLBitwise_apply64(op, RValue_toInt64(ra), RValue_toInt64(rb)); \
++        if (!wide && GMLBitwise_fitsInt32(result)) stackPushTyped(ctx, RValue_makeInt32((int32_t) result), resultType); \
++        else stackPushTyped(ctx, RValue_makeInt64(result), resultType); \
++    }
++#endif
++
+ 
+ static void handleAnd(VMContext* ctx, OpWord opword) {
+-    SIMPLE_BYTECODE_BITWISE_OPERATION(&);
++    SIMPLE_BYTECODE_BITWISE_OPERATION(GML_BIT_AND);
+ }
+ 
+ static void handleOr(VMContext* ctx, OpWord opword) {
+-    SIMPLE_BYTECODE_BITWISE_OPERATION(|);
++    SIMPLE_BYTECODE_BITWISE_OPERATION(GML_BIT_OR);
+ }
+ 
+ static void handleXor(VMContext* ctx, OpWord opword) {
+-    SIMPLE_BYTECODE_BITWISE_OPERATION(^);
++    SIMPLE_BYTECODE_BITWISE_OPERATION(GML_BIT_XOR);
+ }
+ 
+ static void handleNeg(VMContext* ctx, OpWord opword) {
+@@ -1626,24 +1645,30 @@ static void handleNeg(VMContext* ctx, OpWord opword) {
+ 
+ static void handleNot(VMContext* ctx, OpWord opword) {
+     uint8_t resultType = OpWord_type1(opword);
+-    int32_t a = stackPopInt32(ctx);
++    RValue operand = stackPop(ctx);
+     if (GML_TYPE_BOOL == resultType) {
++        int32_t a = RValue_toInt32(operand);
+         // Logical NOT: compiler emits this for the ! operator on boolean expressions
+         int32_t result = (a == 0) ? 1 : 0;
+         stackPushTyped(ctx, RValue_makeBool(result != 0), resultType);
++#ifndef NO_RVALUE_INT64
++    } else if (operand.type == RVALUE_INT64 || resultType == GML_TYPE_INT64) {
++        // Bitwise NOT of a 64-bit value keeps all 64 bits
++        stackPushTyped(ctx, RValue_makeInt64(~RValue_toInt64(operand)), resultType);
++#endif
+     } else {
+         // Bitwise NOT: used for ~ operator on integer types
+-        int32_t result = ~a;
++        int32_t result = ~RValue_toInt32(operand);
+         stackPushTyped(ctx, RValue_makeInt32(result), resultType);
+     }
+ }
+ 
+ static void handleShl(VMContext* ctx, OpWord opword) {
+-    SIMPLE_BYTECODE_BITWISE_OPERATION(<<);
++    SIMPLE_BYTECODE_BITWISE_OPERATION(GML_BIT_SHL);
+ }
+ 
+ static void handleShr(VMContext* ctx, OpWord opword) {
+-    SIMPLE_BYTECODE_BITWISE_OPERATION(>>);
++    SIMPLE_BYTECODE_BITWISE_OPERATION(GML_BIT_SHR);
+ }
+ 
+ static void handleConv(VMContext* ctx, uint8_t srcType, uint8_t dstType, uint8_t convKey) {
+diff --git a/tests/native/bitwise_test.c b/tests/native/bitwise_test.c
+new file mode 100644
+index 0000000..2b0ebe0
+--- /dev/null
++++ b/tests/native/bitwise_test.c
+@@ -0,0 +1,50 @@
++// Native test for GML's 64-bit bitwise operators (src/gml_bitwise.h). Run with tests/native/run_bitwise_test.sh.
++#include "gml_bitwise.h"
++#include <stdio.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++// A multiply-with-carry generator written the way a GML script writes one: every step is one bytecode operator.
++// With 32-bit operators its output is negative about half the time; in GameMaker it is always in [0, 2^32).
++static int64_t s1 = 123456789, s2 = 362436069;
++static int64_t mwcNext(void) {
++    s1 = 36969 * GMLBitwise_apply64(GML_BIT_AND, s1, 65535) + GMLBitwise_apply64(GML_BIT_SHR, GMLBitwise_apply64(GML_BIT_AND, s1, 4294901760LL), 16);
++    s2 = 18000 * GMLBitwise_apply64(GML_BIT_AND, s2, 65535) + GMLBitwise_apply64(GML_BIT_SHR, GMLBitwise_apply64(GML_BIT_AND, s2, 4294901760LL), 16);
++    return GMLBitwise_apply64(GML_BIT_AND, GMLBitwise_apply64(GML_BIT_SHL, GMLBitwise_apply64(GML_BIT_AND, s1, 65535), 16) + s2, 4294967295LL);
++}
++
++int main(void) {
++    // The upper half survives.
++    CHECK(GMLBitwise_apply64(GML_BIT_AND, 0xFFFF0000LL, 4294901760LL) == 4294901760LL);
++    CHECK(GMLBitwise_apply64(GML_BIT_SHR, 4294901760LL, 16) == 65535);          // 32-bit: -1
++    CHECK(GMLBitwise_apply64(GML_BIT_SHL, 65535, 16) == 4294901760LL);          // 32-bit: -65536
++    CHECK(GMLBitwise_apply64(GML_BIT_AND, 0x1FFFFFFFFLL, 4294967295LL) == 4294967295LL); // 32-bit: -1
++    CHECK(GMLBitwise_apply64(GML_BIT_OR, 1LL << 40, 1) == (1LL << 40) + 1);
++    CHECK(GMLBitwise_apply64(GML_BIT_XOR, 2342871706LL, 0) == 2342871706LL);
++    CHECK(!GMLBitwise_fitsInt32(4294901760LL)); CHECK(GMLBitwise_fitsInt32(-1)); CHECK(GMLBitwise_fitsInt32(65535));
++
++    // Shift counts out of range are defined.
++    CHECK(GMLBitwise_apply64(GML_BIT_SHL, 1, 64) == 0);
++    CHECK(GMLBitwise_apply64(GML_BIT_SHR, 1, 64) == 0);
++    CHECK(GMLBitwise_apply64(GML_BIT_SHR, -8, 70) == -1);
++    CHECK(GMLBitwise_apply64(GML_BIT_SHL, 1, -1) == 0);
++
++    // Two int32-typed operands wrap in 32 bits.
++    CHECK(GMLBitwise_apply32(GML_BIT_SHL, 1, 31) == INT32_MIN);
++    CHECK(GMLBitwise_apply32(GML_BIT_AND, -1, 255) == 255);
++    CHECK(GMLBitwise_apply32(GML_BIT_SHL, 1, 32) == 0);
++
++    // The generator: every output in [0, 2^32), and an index drawn from it, lo + floor((hi - lo + 1) * r / 2^32), inside [lo, hi].
++    for (int n = 0; n < 200000; n++) {
++        int64_t r = mwcNext();
++        CHECK(r >= 0 && r <= 4294967295LL);
++        int64_t hi = n % 50;
++        int64_t pick = (int64_t) ((double) (hi + 1) * (double) r / 4294967296.0);
++        CHECK(pick >= 0 && pick <= hi);
++        if (failures > 5) break;
++    }
++
++    if (failures == 0) printf("bitwise_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tests/native/run_bitwise_test.sh b/tests/native/run_bitwise_test.sh
+new file mode 100755
+index 0000000..8b15030
+--- /dev/null
++++ b/tests/native/run_bitwise_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native 64-bit bitwise operator test with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/bitwise_test"
++cc -std=c11 -Wall -Wextra -Isrc tests/native/bitwise_test.c -o "$OUT"
++"$OUT"
+-- 
+2.50.1 (Apple Git-155)
+

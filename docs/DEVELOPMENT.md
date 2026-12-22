@@ -82,3 +82,4 @@ Every screen is one small canvas in the game's own pixel size, drawn pixel by pi
 - Duo check: Play from the launcher shows no Cocoon flash on the lower screen between the launcher's companion and the game's.
 - Duo check: the notebook's WRITE tool: tap the page, the keyboard comes up and stays up while typing; it goes away on DONE, on Back, and on a tap outside the page (a button or empty space). A tap on another note moves the editor without the keyboard blinking. The pad keeps driving the game while the keyboard is up.
 - Duo check: the companion's first frame (launcher and game, also after Home and back) is centred; the notepad never shows flush left for a moment.
+- Duo check: random-dependent behaviour (anything that used the game's own random generator) still plays normally with the 64-bit bitwise operators; nothing crashes, and a failed requirement in `logs/latest.log` names the code entry, object and offset.
