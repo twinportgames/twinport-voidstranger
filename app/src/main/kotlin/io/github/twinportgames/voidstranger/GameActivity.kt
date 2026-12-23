@@ -293,7 +293,7 @@ class GameActivity : Activity(), RunnerHost.Listener {
 
     private fun menuTouch(action: Int, x: Int, y: Int): Boolean {
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_DOWN) return true
-        val h = Screens.menuHits(menuItems.size, look.font.lineHeight, look.art?.title).firstOrNull { it.contains(x, y) } ?: return true
+        val h = Screens.hits(look, menuItems).firstOrNull { it.contains(x, y) } ?: return true
         val i = h.id.toInt()
         if (action == MotionEvent.ACTION_DOWN) { menuModel.select(i); menu.redraw() } else if (menuModel.selected == i) chooseMenu(i)
         return true

@@ -160,7 +160,7 @@ class LauncherActivity : Activity() {
             Mode.WARN -> {
                 // Warn, never block: CONTINUE keeps the files and remembers the answer for this import; CANCEL discards the import.
                 add("CONTINUE") { settings.versionWarningAcceptedFor = manifest!!.importedAt; refresh() }
-                add("CANCEL") { removeData(); setStatus("IMPORT CANCELLED. THE FILES WERE REMOVED; SAVES WERE KEPT.") }
+                add("CANCEL") { removeData(); setStatus(LauncherStatus.IMPORT_CANCELLED) }
             }
             Mode.OK -> when (page) {
                 Page.MAIN -> {
@@ -195,7 +195,7 @@ class LauncherActivity : Activity() {
 
     // ---- drawing ----
 
-    private fun shortStatus(): String? = status.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }?.let { if (it.length > 28) it.take(27) + "." else it }
+    private fun shortStatus(): String? = status.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
 
     private fun drawMain(bm: io.github.twinportgames.core.NativeBitmap) {
         if (page == Page.LICENSES) {
@@ -240,7 +240,7 @@ class LauncherActivity : Activity() {
             if (d != 0) { scroll = (scroll + d * 3).coerceIn(0, maxOf(0, licenseLines.size - licenseRows)); mainView.redraw() }
             return
         }
-        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size, look.font.lineHeight, look.art?.title)
+        val hits = Screens.hits(look, entries.map { it.item })
         val next = LauncherNav.neighbour(hits, sel, dir)
         if (next != sel) { sel = next; mainView.redraw() }
     }
@@ -255,7 +255,7 @@ class LauncherActivity : Activity() {
             return true
         }
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_DOWN) return true
-        val hits = if (look.art == null) Screens.buttonHits(entries.size) else Screens.menuHits(entries.size, look.font.lineHeight, look.art?.title)
+        val hits = Screens.hits(look, entries.map { it.item })
         val h = hits.firstOrNull { it.contains(x, y) } ?: return true
         val i = h.id.toInt()
         if (action == MotionEvent.ACTION_DOWN) { sel = i; mainView.redraw() } else if (sel == i) entries[i].act()
@@ -313,8 +313,8 @@ class LauncherActivity : Activity() {
         when (requestCode) {
             REQ_FOLDER -> runImport { SafTreeSource(this, uri) }
             REQ_ZIP -> runImport { SafZipSource(this, uri) }
-            REQ_SAVES_OUT -> background("EXPORTING SAVES") { "EXPORTED ${SaveTransfer.export(this, paths, uri)} SAVE FILES" }
-            REQ_SAVES_IN -> background("IMPORTING SAVES") { "IMPORTED ${SaveTransfer.import(this, paths, uri)} SAVE FILES. THE OLD SAVES WERE KEPT AS SAVES.PREVIOUS." }
+            REQ_SAVES_OUT -> background("EXPORTING SAVES") { LauncherStatus.exported(SaveTransfer.export(this, paths, uri)) }
+            REQ_SAVES_IN -> background("IMPORTING SAVES") { LauncherStatus.imported(SaveTransfer.import(this, paths, uri)) }
         }
     }
 
@@ -330,7 +330,7 @@ class LauncherActivity : Activity() {
     private fun runImport(open: () -> ImportSource) {
         if (busy) return
         busy = true; confirmRemove = false
-        setStatus("READING THE SOURCE...")
+        setStatus(LauncherStatus.READING)
         thread(name = "import") {
             val msg = try {
                 val source = open()
@@ -343,11 +343,11 @@ class LauncherActivity : Activity() {
                     var lastUi = 0L
                     val manifest = Importer(target.dir).import(source, plan, target.onSd, { p ->
                         val now = System.currentTimeMillis()
-                        if (now - lastUi > 250) { lastUi = now; ui.post { setStatus("COPYING ${p.name.uppercase()}  (${p.fileIndex + 1}/${p.fileCount})\n${p.bytesDone / (1024 * 1024)} OF ${p.bytesTotal / (1024 * 1024)} MB") } }
+                        if (now - lastUi > 250) { lastUi = now; ui.post { setStatus(LauncherStatus.copying(p.name, p.fileIndex + 1, p.fileCount, p.bytesDone / (1024 * 1024), p.bytesTotal / (1024 * 1024))) } }
                     })
                     paths.writeManifest(manifest)
                     if (old != null && old.dir != manifest.dir) File(old.dir).deleteRecursively()
-                    "IMPORT DONE: ${manifest.files.size} FILES COPIED AND VERIFIED (SIZE + MD5) ON ${if (target.onSd) "THE SD CARD" else "INTERNAL STORAGE"}."
+                    LauncherStatus.importDone(manifest.files.size, target.onSd)
                 } finally { (source as? AutoCloseable)?.close() }
             } catch (e: ImportException) {
                 "IMPORT FAILED\n${e.message}".uppercase()
@@ -362,7 +362,7 @@ class LauncherActivity : Activity() {
         val m = paths.readManifest() ?: return
         busy = true
         thread(name = "verify") {
-            val check = InstallVerifier.fullCheckHashes(m) { name -> ui.post { setStatus("CHECKING ${name.uppercase()}...") } }
+            val check = InstallVerifier.fullCheckHashes(m) { name -> ui.post { setStatus(LauncherStatus.checking(name)) } }
             // Installs from before the version check have no SHA-1 yet: record what was measured so the check can run.
             if (check.problems.isEmpty() && check.measured != m) paths.writeManifest(check.measured)
             val pin = if (check.problems.isEmpty()) PinnedBuild.check(check.measured.files) else PinnedBuild.Result.Match
@@ -372,7 +372,7 @@ class LauncherActivity : Activity() {
                 if (ask) { refresh() } // shows the version warning with CONTINUE and CANCEL
                 else setStatus(
                     if (check.problems.isNotEmpty()) "PROBLEMS\n" + check.problems.joinToString("\n").uppercase()
-                    else "ALL ${m.files.size} FILES MATCH THEIR SIZE AND MD5." + if (pin is PinnedBuild.Result.Mismatch) "\nNOT VOID STRANGER ${PinnedBuild.VERSION}, AS YOU CHOSE." else ""
+                    else LauncherStatus.verified(m.files.size) + if (pin is PinnedBuild.Result.Mismatch) "\nNOT VOID STRANGER ${PinnedBuild.VERSION}, AS YOU CHOSE." else ""
                 )
             }
         }
@@ -389,7 +389,7 @@ class LauncherActivity : Activity() {
     private fun removeData() {
         paths.readManifest()?.let { File(it.dir).deleteRecursively() }
         paths.deleteManifest(); confirmRemove = false
-        refresh(); setStatus("GAME DATA REMOVED. SAVES WERE KEPT.")
+        refresh(); setStatus(LauncherStatus.REMOVED)
     }
 
     private companion object {

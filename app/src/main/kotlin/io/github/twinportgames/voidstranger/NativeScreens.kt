@@ -93,9 +93,29 @@ object Screens {
     /** The x the menu column's right edge sits at: [RIGHT_EDGE], pushed right when the widest label would pass the left margin. */
     fun menuRightEdge(font: NativeFont, items: List<Item>): Int = maxOf(RIGHT_EDGE, MENU_MARGIN + (items.maxOfOrNull { font.width(it.label) } ?: 0))
 
-    fun menuHits(count: Int, lineH: Int = 12, logo: NativeImage? = null): List<Hit> {
+    /**
+     * The touch rectangle of every row of [menu]: as wide as the row is drawn, which is the whole menu column and, when the widest label pushed the
+     * right edge past it (the SETTINGS page), up to that edge too. [edge] is [menuRightEdge] of the items.
+     */
+    fun menuHits(count: Int, lineH: Int = 12, logo: NativeImage? = null, edge: Int = RIGHT_EDGE): List<Hit> {
         val l = menuLayout(count, lineH, logo)
-        return List(count) { Hit(0, l.rowTop - 2 + it * l.rowH, COLUMN_W, l.rowH, it.toString()) }
+        val w = maxOf(COLUMN_W, edge + MENU_MARGIN)
+        return List(count) { Hit(0, l.rowTop - 2 + it * l.rowH, w, l.rowH, it.toString()) }
+    }
+
+    /** The touch rectangles of [items] on whichever screen [look] draws: the buttons before import, the menu after. Touch and the D-pad both read these. */
+    fun hits(look: Look, items: List<Item>): List<Hit> =
+        if (look.art == null) buttonHits(items.size) else menuHits(items.size, look.font.lineHeight, look.art.title, menuRightEdge(look.font, items))
+
+    /** The widest a one-line status can be on the menu screens: right-aligned to x 220, clear of the page diamond at the left. */
+    const val STATUS_W = 200
+
+    /** [text] cut at the last whole character that fits [STATUS_W], ending in a dot; the text itself when it fits. A last resort: the texts in [LauncherStatus] all fit. */
+    fun fitStatus(font: NativeFont, text: String): String {
+        if (font.width(text) <= STATUS_W) return text
+        var n = text.length
+        while (n > 0 && font.width(text.take(n) + ".") > STATUS_W) n--
+        return text.take(n).trimEnd() + "."
     }
 
     /** Items right-aligned in a column on the left, the game's menu picture on the right, the page diamond bottom left. */
@@ -115,7 +135,7 @@ object Screens {
             if (l.logoY != null) { val big = scaled(title, l.logoScale); bm.blit(big, maxOf(MENU_MARGIN, edge - big.w), l.logoY, s) }
             else if (items.size <= LOGO_MAX_ITEMS) bm.blit(title, maxOf(MENU_MARGIN, edge - title.w), ROW_TOP + items.size * ROW_H + 10, s)
         }
-        look.font.drawRight(bm, 220, 128, status ?: VERSION_TAG, s.dim)
+        look.font.drawRight(bm, 220, 128, fitStatus(look.font, status ?: VERSION_TAG), s.dim)
     }
 
     /** A plus drawn as a symmetric cross, [arm] pixels each side of a [thick]-pixel centre, centred on [cx], [cy]. (The game's own font draws "+" as a bolt.) */
