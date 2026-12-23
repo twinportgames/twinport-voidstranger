@@ -1,0 +1,57 @@
+From f072bc609303ac067a97c44e587d92195bb892ff Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:39:01 +0100
+Subject: [PATCH 18/18] BS_AUDIO_DEVICE=null: the real audio backend on a null
+ device, also when headless (Twinport)
+
+A --headless run uses the no-op audio backend, which answers "loaded" for every audio group, so a headless test cannot see a
+fault in the audio backend's group handling. With BS_AUDIO_DEVICE=null the miniaudio backend is used (headless or not) and
+plays into miniaudio's null device: silent, real-time, same group loading as on a device.
+---
+ src/audio/miniaudio/ma_audio_system.c | 12 +++++++++++-
+ src/loop.c                            |  6 +++++-
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/audio/miniaudio/ma_audio_system.c b/src/audio/miniaudio/ma_audio_system.c
+index 5badb22..f846e76 100644
+--- a/src/audio/miniaudio/ma_audio_system.c
++++ b/src/audio/miniaudio/ma_audio_system.c
+@@ -132,7 +132,17 @@ static void maInit(AudioSystem* audio, DataWin* dataWin, FileSystem* fileSystem)
+     deviceConfig.periodSizeInMilliseconds = 10;
+     deviceConfig.dataCallback = ma_engine_data_callback_internal;
+     deviceConfig.pUserData    = &ma->engine;
+-    ma_result deviceResult = ma_device_init(NULL, &deviceConfig, &ma->device);
++    // BS_AUDIO_DEVICE=null: the same engine and group loading as a real run, played into miniaudio's null device (silent, real-time).
++    // Headless test sweeps use it so they see what the audio backend answers (audio_group_is_loaded, audio_is_playing); see loop.c.
++    static ma_context nullContext;
++    ma_context* context = NULL;
++    const char* deviceEnv = getenv("BS_AUDIO_DEVICE");
++    if (deviceEnv != NULL && strcmp(deviceEnv, "null") == 0) {
++        ma_backend nullBackend[] = { ma_backend_null };
++        if (ma_context_init(nullBackend, 1, NULL, &nullContext) == MA_SUCCESS) context = &nullContext;
++        else logWarn("Audio: BS_AUDIO_DEVICE=null: no null device, using the default one\n");
++    }
++    ma_result deviceResult = ma_device_init(context, &deviceConfig, &ma->device);
+     if (deviceResult != MA_SUCCESS) {
+         logError("Audio: Failed to initialize playback device (error %d)\n", deviceResult);
+         return;
+diff --git a/src/loop.c b/src/loop.c
+index 698dbce..23aba1b 100644
+--- a/src/loop.c
++++ b/src/loop.c
+@@ -964,7 +964,11 @@ int loop(CommandLineArgs args, const char *argv0) {
+ 
+         // Initialize the audio system
+         AudioSystem* audioSystem = nullptr;
+-        if (args.headless) {
++        // Headless runs are silent: the no-op backend, which also answers "loaded" for every audio group. BS_AUDIO_DEVICE=null keeps the real
++        // backend instead (on its null device), so a headless sweep exercises audio group loading as a device does.
++        const char* audioDeviceEnv = getenv("BS_AUDIO_DEVICE");
++        bool realAudioOnNullDevice = audioDeviceEnv != nullptr && strcmp(audioDeviceEnv, "null") == 0;
++        if (args.headless && !realAudioOnNullDevice) {
+             audioSystem = (AudioSystem*) NoopAudioSystem_create();
+         } else {
+ #if defined(USE_OPENAL)
+-- 
+2.50.1 (Apple Git-155)
+

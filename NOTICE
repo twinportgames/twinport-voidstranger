@@ -37,8 +37,12 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
         generator built from them returned negative numbers; operands typed int32 on both sides keep 32-bit wrap-around)
   0014  Requirement failures name the game code that was running (before abort() the VM logs the code entry, its self instance and
         object, the event's object, the bytecode offset and up to eight callers; the hook is a weak symbol)
+  0015  ds_list_set past the end pads the list with 0, as in GameMaker (it grew the list with undefined entries)
+  0016  Loaded audio groups are kept by group number, not by load order (audio_group_is_loaded(N) is true only for a
+        group that is loaded; found in the UFO 50 port, where games that load one music group on demand never started)
+  0017  BS_AUDIO_DEVICE=null: the real audio backend on a null device, also when headless (for desktop regression tests)
 
-Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0014 are new here.
+Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0017 are new here.
 
 Files in this repository derived from the Butterscotch Android frontend (src/android/frontend, AGPL-3.0):
   engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/EglHost.kt      (from ButterscotchEGL.kt)

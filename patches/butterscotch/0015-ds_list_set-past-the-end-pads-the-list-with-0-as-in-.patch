@@ -1,0 +1,117 @@
+From e64fe50ced079ff17455c1493d55f96771b922d9 Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 03:54:13 +0100
+Subject: [PATCH] ds_list_set past the end pads the list with 0, as in
+ GameMaker (Twinport)
+
+The manual (ds_list_set): the list is filled to the given position and each entry set to 0.
+A negative position, or one past 2^24, changes nothing. Native test: tests/native/run_ds_list_set_test.sh.
+---
+ src/gml_dslist.h                     | 21 +++++++++++++++++++++
+ src/vm_builtins.c                    | 10 +++++++---
+ tests/native/ds_list_set_test.c      | 25 +++++++++++++++++++++++++
+ tests/native/run_ds_list_set_test.sh |  7 +++++++
+ 4 files changed, 60 insertions(+), 3 deletions(-)
+ create mode 100644 src/gml_dslist.h
+ create mode 100644 tests/native/ds_list_set_test.c
+ create mode 100755 tests/native/run_ds_list_set_test.sh
+
+diff --git a/src/gml_dslist.h b/src/gml_dslist.h
+new file mode 100644
+index 0000000..f2591b9
+--- /dev/null
++++ b/src/gml_dslist.h
+@@ -0,0 +1,21 @@
++#ifndef _BS_GML_DSLIST_H_
++#define _BS_GML_DSLIST_H_
++
++#include <stdint.h>
++
++// ds_list_set with a position past the end of the list: GameMaker fills the list up to that position with 0 and sets the entry there
++// (manual.gamemaker.io, ds_list_set). Butterscotch used to ignore the call, so a game that grows a list by setting entries (ZeroRanger's
++// control lists are one) read "undefined" back. Plain function, no VM types, so tests/native/ds_list_set_test.c can check it with the
++// system compiler.
++
++#define GML_DSLIST_SET_IGNORE (-1)
++// A position past this is refused (the call does nothing) instead of allocating gigabytes of RValues.
++#define GML_DSLIST_MAX_LENGTH (1 << 24)
++
++// Number of 0 entries to append before the entry at `pos` is stored, for a list of `length` entries; GML_DSLIST_SET_IGNORE when the call must change nothing.
++static inline int32_t GMLDsList_setPadCount(int32_t length, int32_t pos) {
++    if (pos < 0 || pos > GML_DSLIST_MAX_LENGTH) return GML_DSLIST_SET_IGNORE;
++    return pos > length ? pos - length : 0;
++}
++
++#endif
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 8cec736..501f96b 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -1,3 +1,4 @@
++#include "gml_dslist.h"
+ #include "vm_builtins.h"
+ #include "physics/physics.h"
+ #include "video.h"
+@@ -5450,9 +5451,12 @@ static RValue builtin_ds_list_set(VMContext* ctx, RValue* args, int32_t argCount
+     int32_t pos = RValue_toInt32(args[1]);
+     DsList* list = dsListGet(runner, id);
+     if (list == nullptr) return RValue_makeUndefined();
+-    if (pos >= 0 && pos < arrlen(list->items)) {
+-        list->items[pos] = RValue_makeIndependent(args[2]);
+-    }
++    int32_t pad = GMLDsList_setPadCount((int32_t) arrlen(list->items), pos);
++    if (pad == GML_DSLIST_SET_IGNORE) return RValue_makeUndefined();
++    // Past the end: GameMaker pads the list with 0 up to the position (gml_dslist.h).
++    repeat(pad, i) arrput(list->items, RValue_makeReal(0));
++    if (pos == arrlen(list->items)) arrput(list->items, RValue_makeIndependent(args[2]));
++    else list->items[pos] = RValue_makeIndependent(args[2]);
+     return RValue_makeUndefined();
+ }
+ 
+diff --git a/tests/native/ds_list_set_test.c b/tests/native/ds_list_set_test.c
+new file mode 100644
+index 0000000..734f6ed
+--- /dev/null
++++ b/tests/native/ds_list_set_test.c
+@@ -0,0 +1,25 @@
++// Native test for ds_list_set's position rules (src/gml_dslist.h). Run with tests/native/run_ds_list_set_test.sh.
++#include "gml_dslist.h"
++#include <stdio.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++int main(void) {
++    // In range: no padding, the entry is overwritten.
++    CHECK(GMLDsList_setPadCount(3, 0) == 0);
++    CHECK(GMLDsList_setPadCount(3, 2) == 0);
++    // At the end or past it: GameMaker fills the list up to the position with 0 and sets the entry there.
++    // Padding is the entries between the old end and the position; the set entry itself is the last one.
++    CHECK(GMLDsList_setPadCount(3, 3) == 0);   // pos == length: list grows by one, no padding
++    CHECK(GMLDsList_setPadCount(3, 5) == 2);   // entries 3 and 4 are 0, entry 5 is set
++    CHECK(GMLDsList_setPadCount(0, 4) == 4);
++    // A negative position changes nothing.
++    CHECK(GMLDsList_setPadCount(3, -1) == GML_DSLIST_SET_IGNORE);
++    // An absurd position is refused rather than allocating gigabytes.
++    CHECK(GMLDsList_setPadCount(3, GML_DSLIST_MAX_LENGTH + 1) == GML_DSLIST_SET_IGNORE);
++    CHECK(GMLDsList_setPadCount(3, GML_DSLIST_MAX_LENGTH - 1) == GML_DSLIST_MAX_LENGTH - 4);
++
++    if (failures == 0) printf("ds_list_set_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tests/native/run_ds_list_set_test.sh b/tests/native/run_ds_list_set_test.sh
+new file mode 100755
+index 0000000..af1fc52
+--- /dev/null
++++ b/tests/native/run_ds_list_set_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native ds_list_set position test with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/ds_list_set_test"
++cc -std=c11 -Wall -Wextra -Isrc tests/native/ds_list_set_test.c -o "$OUT"
++"$OUT"
+-- 
+2.50.1 (Apple Git-155)
+

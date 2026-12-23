@@ -1,0 +1,318 @@
+From fd874c290806b34acd17773deea02c2278eace5b Mon Sep 17 00:00:00 2001
+From: twinport <noreply@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 19:39:01 +0100
+Subject: [PATCH 17/18] Loaded audio groups are kept by group number, not by
+ load order (Twinport)
+
+audio_group_load appended each group to the end of the list, audio_group_is_loaded(N) answered "list length > N", and a sound
+looked its data up at entry N. That holds only for a game that loads groups 1, 2, 3, ... in order. UFO 50 loads one music group
+per game on demand and its title screen waits, black, for audio_group_is_loaded: 48 of the 50 games never started on a device
+(the headless desktop runner uses the no-op backend, which answers "loaded" for everything). The list is now a table indexed
+by group number with empty entries for groups that are not loaded; loading a loaded group again does nothing, and a sound of a
+group that is not loaded is refused with a warning instead of reading another group's data.
+Native test: tests/native/run_audio_group_table_test.sh.
+---
+ src/audio/miniaudio/ma_audio_system.c      | 21 +++++----
+ src/audio/openal/al_audio_system.c         | 11 +++--
+ src/audio_group_table.h                    | 31 +++++++++++++
+ src/audio_system.h                         | 17 +++++++
+ src/vm_builtins.c                          |  1 +
+ tests/native/audio_group_table_test.c      | 53 ++++++++++++++++++++++
+ tests/native/run_audio_group_table_test.sh |  7 +++
+ 7 files changed, 128 insertions(+), 13 deletions(-)
+ create mode 100644 src/audio_group_table.h
+ create mode 100644 tests/native/audio_group_table_test.c
+ create mode 100755 tests/native/run_audio_group_table_test.sh
+
+diff --git a/src/audio/miniaudio/ma_audio_system.c b/src/audio/miniaudio/ma_audio_system.c
+index 63d53f8..5badb22 100644
+--- a/src/audio/miniaudio/ma_audio_system.c
++++ b/src/audio/miniaudio/ma_audio_system.c
+@@ -191,7 +191,7 @@ static void maDestroy(AudioSystem* audio) {
+     // Free loaded audio groups. The main data.win is owned by the caller, so skip index 0.
+     if (arrlen(ma->base.audioGroups) > 1) {
+         for (int32_t i = 1; i < (int32_t) arrlen(ma->base.audioGroups); i++) {
+-            DataWin_free(ma->base.audioGroups[i]);
++            if (ma->base.audioGroups[i] != nullptr) DataWin_free(ma->base.audioGroups[i]);
+         }
+     }
+     arrfree(ma->base.audioGroups);
+@@ -298,12 +298,16 @@ static int32_t maPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t prior
+ 
+         if (inAudo) {
+             // Embedded audio: decode from AUDO chunk memory
+-            if (0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) {
++            DataWin* audioGroup = AudioSystem_loadedGroup(&ma->base, sound->audioGroup);
++            if (audioGroup == nullptr) {
++                logWarn("Audio: Sound '%s' is in audio group %d, which is not loaded\n", sound->name, sound->audioGroup);
++                return -1;
++            }
++            if (0 > sound->audioFile || (uint32_t) sound->audioFile >= audioGroup->audo.count) {
+                 logWarn("Audio: Invalid audio file index %d for sound '%s'\n", sound->audioFile, sound->name);
+                 return -1;
+             }
+ 
+-            DataWin* audioGroup = ma->base.audioGroups[sound->audioGroup];
+             DataWin_loadAudoIfNeeded(audioGroup, (uint32_t)sound->audioFile);
+             AudioEntry* entry = &audioGroup->audo.entries[sound->audioFile];
+ 
+@@ -827,8 +831,8 @@ static float maGetSoundLength(AudioSystem* audio, int32_t soundOrInstance) {
+     ma_decoder decoder;
+     ma_result decResult;
+     if (inAudo) {
+-        if (0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) return 0.0f;
+-        DataWin* audioGroup = ma->base.audioGroups[sound->audioGroup];
++        DataWin* audioGroup = AudioSystem_loadedGroup(&ma->base, sound->audioGroup);
++        if (audioGroup == nullptr || 0 > sound->audioFile || (uint32_t) sound->audioFile >= audioGroup->audo.count) return 0.0f;
+         DataWin_loadAudoIfNeeded(audioGroup, (uint32_t)sound->audioFile);
+         AudioEntry* entry = &audioGroup->audo.entries[sound->audioFile];
+         ma_decoder_config decoderConfig = ma_decoder_config_init_default();
+@@ -879,6 +883,7 @@ static void maSetGroupGain(AudioSystem* audio, int32_t groupIndex, float gain, u
+ }
+ 
+ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
++    if (AudioSystem_loadedGroup(audio, groupIndex) != nullptr) return; // already loaded: loading it again would leak the first copy
+     if (groupIndex > 0 && audio->dw->agrp.count > (uint32_t) groupIndex) {
+         AudioGroup* audioGroupEntry = &audio->dw->agrp.audioGroups[groupIndex];
+ 
+@@ -900,7 +905,7 @@ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
+             logWarn("Audio: Wanted to load Audio Group %d, but Audio Group %d does not exist in the file system!\n", groupIndex, groupIndex);
+             free(buf);
+             DataWin* dw = (DataWin *)safeCalloc(1, sizeof(DataWin));
+-            arrput(audio->audioGroups, dw);
++            AudioSystem_storeLoadedGroup(audio, groupIndex, dw);
+             return;
+         }
+ 
+@@ -910,7 +915,7 @@ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
+         if (audio->dw->mappedFile)
+             options.loadType = DATAWINLOADTYPE_MAP_FILE;
+         DataWin *audioGroup = DataWin_parse(((MaAudioSystem*)audio)->fileSystem->vtable->resolvePath(((MaAudioSystem*)audio)->fileSystem, buf), options);
+-        arrput(audio->audioGroups, audioGroup);
++        AudioSystem_storeLoadedGroup(audio, groupIndex, audioGroup);
+         free(buf);
+     } else {
+         logWarn("Audio: Wanted to load Audio Group %d, but Audio Group %d does not exist in the AGPR!\n", groupIndex, groupIndex);
+@@ -918,7 +923,7 @@ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
+ }
+ 
+ static bool maGroupIsLoaded(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED int32_t groupIndex) {
+-    return (arrlen(audio->audioGroups) > groupIndex);
++    return AudioSystem_loadedGroup(audio, groupIndex) != nullptr;
+ }
+ 
+ // ===[ Audio Streams ]===
+diff --git a/src/audio/openal/al_audio_system.c b/src/audio/openal/al_audio_system.c
+index 6590ac6..7297505 100644
+--- a/src/audio/openal/al_audio_system.c
++++ b/src/audio/openal/al_audio_system.c
+@@ -277,7 +277,7 @@ static void maDestroy(AudioSystem* audio) {
+     // Free loaded audio groups. The main data.win is owned by the caller, so skip index 0.
+     if (arrlen(ma->base.audioGroups) > 1) {
+         for (int32_t i = 1; i < (int32_t) arrlen(ma->base.audioGroups); i++) {
+-            DataWin_free(ma->base.audioGroups[i]);
++            if (ma->base.audioGroups[i] != nullptr) DataWin_free(ma->base.audioGroups[i]);
+         }
+     }
+     arrfree(ma->base.audioGroups);
+@@ -683,7 +683,7 @@ static int32_t maPlaySound(AudioSystem* audio, int32_t soundIndex, int32_t prior
+ 
+         if (inAudo) {
+            // Embedded audio: decode from AUDO chunk memory
+-            if (0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) {
++            if (AudioSystem_loadedGroup(&ma->base, sound->audioGroup) == nullptr || 0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) {
+                 logWarn("Audio: Invalid audio file index %d for sound '%s'\n", sound->audioFile, sound->name);
+                 alDeleteSources(1, &slot->alSource);
+                 alDeleteBuffers(1, &slot->alBuffer);
+@@ -1284,7 +1284,7 @@ static float maGetSoundLength(AudioSystem* audio, int32_t soundOrInstance) {
+     bool isCompressed = (sound->flags & AUDIO_ENTRY_FLAG_IS_COMPRESSED) != 0;
+     bool inAudo = !isRegular || isEmbedded || isCompressed;
+     if (inAudo) {
+-        if (0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) return 0.0f;
++        if (AudioSystem_loadedGroup(&ma->base, sound->audioGroup) == nullptr || 0 > sound->audioFile || (uint32_t) sound->audioFile >= ma->base.audioGroups[sound->audioGroup]->audo.count) return 0.0f;
+         DataWin_loadAudoIfNeeded(ma->base.audioGroups[sound->audioGroup], (uint32_t)sound->audioFile);
+         AudioEntry* entry = &ma->base.audioGroups[sound->audioGroup]->audo.entries[sound->audioFile];
+ 
+@@ -1337,6 +1337,7 @@ static void maSetGroupGain(AudioSystem* audio, int32_t groupIndex, float gain, u
+ }
+ 
+ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
++    if (AudioSystem_loadedGroup(audio, groupIndex) != nullptr) return; // already loaded: loading it again would leak the first copy
+     if (groupIndex > 0) {
+         int sz = snprintf(nullptr, 0, "audiogroup%d.dat", groupIndex);
+         char *buf = (char *)safeMalloc(sz + 1);
+@@ -1357,13 +1358,13 @@ static void maGroupLoad(AudioSystem* audio, int32_t groupIndex) {
+         if (audio->dw->mappedFile)
+             options.loadType = DATAWINLOADTYPE_MAP_FILE;
+         DataWin *audioGroup = DataWin_parse(((AlAudioSystem*)audio)->fileSystem->vtable->resolvePath(((AlAudioSystem*)audio)->fileSystem, buf), options);
+-        arrput(audio->audioGroups, audioGroup);
++        AudioSystem_storeLoadedGroup(audio, groupIndex, audioGroup);
+         free(buf);
+     }
+ }
+ 
+ static bool maGroupIsLoaded(MAYBE_UNUSED AudioSystem* audio, MAYBE_UNUSED int32_t groupIndex) {
+-    return (arrlen(audio->audioGroups) > groupIndex);
++    return AudioSystem_loadedGroup(audio, groupIndex) != nullptr;
+ }
+ 
+ // ===[ Audio Streams ]===
+diff --git a/src/audio_group_table.h b/src/audio_group_table.h
+new file mode 100644
+index 0000000..73107da
+--- /dev/null
++++ b/src/audio_group_table.h
+@@ -0,0 +1,31 @@
++#ifndef _BS_AUDIO_GROUP_TABLE_H_
++#define _BS_AUDIO_GROUP_TABLE_H_
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++// The loaded audio groups (AudioSystem.audioGroups) are a table indexed by the group's number: entry 0 is the main data.win, entry N is
++// audiogroupN.dat once audio_group_load(N) has run, and a group that is not loaded is an empty (null) entry. Sounds find their data with
++// their group number, and audio_group_is_loaded(N) asks about group N, so the table must not depend on the order the groups were loaded in.
++// The backends used to append each loaded group to the end and answer "is group N loaded" with "length > N". That only works for a game
++// that loads groups 1, 2, 3, ... in order. UFO 50 loads one music group per game on demand: its title screen waits (black) for
++// audio_group_is_loaded(group), which stayed false for every game but the two whose group number was below the count loaded so far.
++// Plain functions, no VM or stb_ds types, so tests/native/audio_group_table_test.c can check them with the system compiler.
++
++#define AUDIO_GROUP_TABLE_IGNORE (-1)
++
++// Number of empty entries to append to a table of `length` entries so that entry `groupIndex` exists (the caller then stores the group
++// there). AUDIO_GROUP_TABLE_IGNORE for a negative group number.
++static inline int32_t AudioGroupTable_padCount(int32_t length, int32_t groupIndex) {
++    if (groupIndex < 0) return AUDIO_GROUP_TABLE_IGNORE;
++    return groupIndex >= length ? groupIndex + 1 - length : 0;
++}
++
++// True when group `groupIndex` has an entry and it is not empty. `entries` is the table as an array of pointers, `length` its entry count.
++static inline bool AudioGroupTable_isLoaded(void* const* entries, int32_t length, int32_t groupIndex) {
++    if (entries == NULL || groupIndex < 0 || groupIndex >= length) return false;
++    return entries[groupIndex] != NULL;
++}
++
++#endif
+diff --git a/src/audio_system.h b/src/audio_system.h
+index f4e5e99..c31bafd 100644
+--- a/src/audio_system.h
++++ b/src/audio_system.h
+@@ -8,6 +8,8 @@
+ #include "data_win.h"
+ #include "file_system.h"
+ #include "utils.h"
++#include "audio_group_table.h"
++#include "stb_ds.h"
+ 
+ typedef struct {
+     float current;
+@@ -73,6 +75,21 @@ struct AudioSystem {
+     int32_t fmodNextHandle;
+ };
+ 
++// The loaded audio group `groupIndex`, or nullptr when it is not loaded (audio_group_table.h).
++static inline DataWin* AudioSystem_loadedGroup(const AudioSystem* audio, int32_t groupIndex) {
++    if (audio == nullptr) return nullptr;
++    if (!AudioGroupTable_isLoaded((void* const*) audio->audioGroups, (int32_t) arrlen(audio->audioGroups), groupIndex)) return nullptr;
++    return audio->audioGroups[groupIndex];
++}
++
++// Stores a loaded group at its own number, padding the table with empty entries when groups before it are not loaded.
++static inline void AudioSystem_storeLoadedGroup(AudioSystem* audio, int32_t groupIndex, DataWin* group) {
++    int32_t pad = AudioGroupTable_padCount((int32_t) arrlen(audio->audioGroups), groupIndex);
++    if (pad == AUDIO_GROUP_TABLE_IGNORE) return;
++    repeat(pad, i) arrput(audio->audioGroups, nullptr);
++    audio->audioGroups[groupIndex] = group;
++}
++
+ static inline int32_t AudioSystem_soundGroup(const AudioSystem* audio, int32_t soundIndex) {
+     if (audio == nullptr || audio->dw == nullptr || soundIndex < 0 ||
+         (uint32_t)soundIndex >= audio->dw->sond.count) return 0;
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index 717e0b6..b1a532c 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -8547,6 +8547,7 @@ static RValue builtin_audio_get_name(VMContext* ctx, RValue* args, MAYBE_UNUSED
+ 
+     repeat(arrlen(audio->audioGroups), i) {
+         DataWin* dw = audio->audioGroups[i];
++        if (dw == nullptr) continue; // a group that is not loaded (audio_group_table.h)
+         if (dw->sond.count <= (uint32_t) soundIndex) {
+             continue;
+         } else {
+diff --git a/tests/native/audio_group_table_test.c b/tests/native/audio_group_table_test.c
+new file mode 100644
+index 0000000..e59df75
+--- /dev/null
++++ b/tests/native/audio_group_table_test.c
+@@ -0,0 +1,53 @@
++// Native test for the loaded-audio-group table rules (src/audio_group_table.h). Run with tests/native/run_audio_group_table_test.sh.
++#include "audio_group_table.h"
++#include <stdio.h>
++
++static int failures = 0;
++#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
++
++// The table as the backends keep it: entry 0 is the main data file, loaded once at start.
++static void* table[64];
++static int32_t length;
++static int mainData, group7, group3;
++
++// audio_group_load as the backends do it: pad with empty entries up to the group's number, then store the group there.
++static void load(int32_t groupIndex, void* data) {
++    int32_t pad = AudioGroupTable_padCount(length, groupIndex);
++    if (pad == AUDIO_GROUP_TABLE_IGNORE) return;
++    for (int32_t i = 0; i < pad; i++) table[length++] = NULL;
++    table[groupIndex] = data;
++}
++
++int main(void) {
++    table[0] = &mainData; length = 1;
++    CHECK(AudioGroupTable_isLoaded(table, length, 0));
++    CHECK(!AudioGroupTable_isLoaded(table, length, 7));
++
++    // UFO 50: the first game picked loads a high-numbered music group, with none of the groups before it loaded.
++    load(7, &group7);
++    CHECK(AudioGroupTable_isLoaded(table, length, 7));   // was false with "length > N": the title screen waited on it forever
++    CHECK(table[7] == &group7);                          // a sound of group 7 finds its data at entry 7
++    CHECK(table[0] == &mainData);
++    // The groups in between are not loaded just because a later one is.
++    CHECK(!AudioGroupTable_isLoaded(table, length, 1));
++    CHECK(!AudioGroupTable_isLoaded(table, length, 3));
++    CHECK(!AudioGroupTable_isLoaded(table, length, 8));
++
++    // A lower group loaded later goes to its own entry and leaves the others alone.
++    load(3, &group3);
++    CHECK(AudioGroupTable_isLoaded(table, length, 3));
++    CHECK(table[3] == &group3);
++    CHECK(table[7] == &group7);
++    CHECK(length == 8);
++
++    // In range: nothing to pad. One past the end: one entry. Negative: ignored.
++    CHECK(AudioGroupTable_padCount(8, 3) == 0);
++    CHECK(AudioGroupTable_padCount(8, 8) == 1);
++    CHECK(AudioGroupTable_padCount(1, 7) == 7);
++    CHECK(AudioGroupTable_padCount(1, -1) == AUDIO_GROUP_TABLE_IGNORE);
++    CHECK(!AudioGroupTable_isLoaded(table, length, -1));
++    CHECK(!AudioGroupTable_isLoaded(NULL, 0, 0));
++
++    if (failures == 0) printf("audio_group_table_test: all checks passed\n");
++    return failures == 0 ? 0 : 1;
++}
+diff --git a/tests/native/run_audio_group_table_test.sh b/tests/native/run_audio_group_table_test.sh
+new file mode 100755
+index 0000000..140a960
+--- /dev/null
++++ b/tests/native/run_audio_group_table_test.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Builds and runs the native loaded-audio-group table test with the system C compiler.
++set -e
++cd "$(dirname "$0")/../.."
++OUT="${TMPDIR:-/tmp}/audio_group_table_test"
++cc -std=c11 -Wall -Wextra -Isrc tests/native/audio_group_table_test.c -o "$OUT"
++"$OUT"
+-- 
+2.50.1 (Apple Git-155)
+
