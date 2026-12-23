@@ -215,12 +215,18 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     private fun flash(msg: String) { flashText = msg; nativeView.redraw(); handler.postDelayed({ flashText = null; if (!closed) nativeView.redraw() }, 1500) }
 
-    private val saveRun = Runnable { save() }
+    /** The debounced save writes the notebook as it stands and leaves the open note alone: ending it here closed a note the user had just opened. */
+    private val saveRun = Runnable { persist() }
     private fun changed() { nativeView.redraw(); handler.removeCallbacks(saveRun); handler.postDelayed(saveRun, 600) }
 
     fun save() {
         if (closed) return
         commitEdit()
+        persist()
+    }
+
+    private fun persist() {
+        if (closed) return
         handler.removeCallbacks(saveRun)
         val json = notebook.toJson().toString(); val ref = notebook.referencedFiles()
         io.execute { try { NotebookStore.write(host.notesDir(), json, ref) } catch (_: Exception) {} }
