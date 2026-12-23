@@ -1,4 +1,4 @@
 core-repo: recomp-building
-commit: 25d2dbb3a5de77aeaa03db44385372106de51752
+commit: 6f11f50d7b4dc9a2c61d7b54c57a5c99aaf0a8b9
 path: android/twinport-companion-focus
 Vendored by `portkit sync-companion-focus`. Do not edit here; change the core module and sync again.

@@ -94,6 +94,12 @@ class GameActivity : Activity(), RunnerHost.Listener {
                 if (!on) router?.refresh()
                 return true
             }
+            override fun armTextEntry(on: Boolean) {
+                val p = cover?.presentation ?: return
+                router?.releaseAll() // the controller is about to change windows: nothing stays held in the game
+                p.armTextEntry(on)
+                if (!on) router?.refresh()
+            }
         }
     }
 

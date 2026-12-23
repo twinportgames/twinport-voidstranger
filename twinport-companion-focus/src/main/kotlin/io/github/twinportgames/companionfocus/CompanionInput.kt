@@ -36,7 +36,8 @@ object CompanionInput {
     fun forwardsMotion(source: Int): Boolean = source and InputDevice.SOURCE_CLASS_JOYSTICK != 0
 
     /**
-     * Whether the companion window can take keys: only while a note is typed, or while the system's focus lock sends the controller
+     * Whether the companion window can take keys: only while it holds the focus for text ([TextEntry.holdsFocus]: a text tool is
+     * selected or a note is typed), or while the system's focus lock sends the controller
      * to the companion's screen, where the window must be the focused one to receive the keys and hand them to the host.
      */
     fun windowFocusable(textEntry: Boolean, lock: FocusLock): Boolean = textEntry || lock == FocusLock.BOTTOM
@@ -84,6 +85,90 @@ object FocusPolicy {
      */
     fun shouldReclaim(resumed: Boolean, topResumed: Boolean, finishing: Boolean, textEntry: Boolean = false, lock: FocusLock = FocusLock.AUTO): Boolean =
         resumed && !finishing && !topResumed && !textEntry && lock != FocusLock.BOTTOM
+
+    /**
+     * Whether a reclaim also puts a new cover window up. It does when the focus got away on its own: something may have been started
+     * over the cover. Not after text entry ([afterTextEntry]): the companion held the focus on purpose, nothing is above it, and a
+     * new window would rebuild the port's companion view (Void Stranger's notebook fell out of its edit mode after every note).
+     */
+    fun reshowAfterReclaim(afterTextEntry: Boolean, coverShown: Boolean): Boolean = coverShown && !afterTextEntry
+}
+
+/**
+ * Text entry on the companion (the one exception to ADR 0015's touch-only rule: the soft keyboard while a note is typed), as a
+ * state machine over [Effects] so it runs in JVM tests; CompanionPresentation supplies the window.
+ *
+ * The companion **holds the focus** ([holdsFocus]) while it is [armed] or [typing]: its window is focusable and the host's focus
+ * guard stands down (no reclaim, no reshow). The system only gives the keyboard to the focused window of the focused display, and
+ * display focus moves to the companion's screen only when a touch lands on a window that is already focusable. So:
+ * - [arm] when a text tool is selected, before the touch that starts a note: that touch then moves display focus.
+ * - [begin] asks for the keyboard and keeps asking (at window focus, at the next touch, and on a few timed retries) until it is
+ *   up. One request right after the flag change is ignored by the system, because the window has no focus yet (Void Stranger
+ *   0.2.0-rc5: no keyboard at all).
+ * - [end] hides the keyboard. The window stays focusable while armed, so two notes in a row cost no focus round trip.
+ */
+class TextEntry(private val fx: Effects, private val retryMs: LongArray = RETRY_MS) {
+    interface Effects {
+        /** The window's focusable flag follows [holdsFocus] (and the system focus lock). */
+        fun applyFocusable()
+        /** Gives the editor view focus, restarts its input connection and asks the system for the soft keyboard. */
+        fun showKeyboard()
+        fun hideKeyboard()
+        /** The soft keyboard is up on the companion's window. */
+        fun keyboardVisible(): Boolean
+        /** One pending [onTick] after [delayMs]; a new call replaces the old one. */
+        fun schedule(delayMs: Long)
+        fun cancelSchedule()
+        /** [holdsFocus] changed: the host's focus guard stands down (true) or takes the controller back once (false). */
+        fun holdChanged(held: Boolean)
+    }
+
+    var armed = false; private set
+    var typing = false; private set
+    private var attempt = 0
+
+    /** The window is focusable for text and the focus guard must leave it alone. */
+    val holdsFocus: Boolean get() = armed || typing
+
+    fun arm(on: Boolean) {
+        if (armed == on) return
+        val was = holdsFocus; armed = on; held(was)
+    }
+
+    fun begin() {
+        if (typing) return
+        val was = holdsFocus; typing = true; attempt = 0; held(was)
+        ask()
+    }
+
+    fun end() {
+        if (!typing) return
+        val was = holdsFocus; typing = false
+        fx.cancelSchedule(); fx.hideKeyboard(); held(was)
+    }
+
+    fun onWindowFocus(has: Boolean) { if (has) askIfDown() }
+    /** A touch on the companion ended (after the views saw it). */
+    fun onTouchUp() = askIfDown()
+    fun onTick() = askIfDown()
+
+    private fun askIfDown() {
+        if (!typing) return
+        if (fx.keyboardVisible()) { fx.cancelSchedule(); return }
+        ask()
+    }
+
+    private fun ask() {
+        fx.showKeyboard()
+        if (attempt < retryMs.size) fx.schedule(retryMs[attempt++])
+    }
+
+    private fun held(was: Boolean) { if (was != holdsFocus) { fx.applyFocusable(); fx.holdChanged(holdsFocus) } }
+
+    companion object {
+        /** About two seconds in all: the flag change, the window's focus and the keyboard's own start each take a few frames. */
+        val RETRY_MS = longArrayOf(60, 120, 250, 500, 1000)
+    }
 }
 
 /** The keys that are down, per device, so each gets a key-up when focus is lost and nothing sticks in the game. */
