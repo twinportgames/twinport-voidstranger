@@ -20,3 +20,5 @@ Local change to sync back to Sisyphus: `NotebookView.button()` makes its buttons
 Removed here (2026-12-20): `TouchControls.kt` and its test. The on-screen PAUSE button is gone from every game (ADR 0012 amendment), so the Auto/On/Off setting has nothing left to control.
 
 Local change (2026-12-22): `NativeView` draws nothing until `onSizeChanged` has given a real size (`NativeScale.sized`), so the companion's first frame is never laid out at the default scale (the notepad flush left for a split second). `CompanionPresentation.kt` is no longer used: the window comes from `twinport-companion-focus`.
+
+Correction (2026-12-23): that `NativeView` guard never fires (Android sizes a view before it draws it), and it was not the cause. The notepad's first frame was flush left because `VsCompanion` rendered the canvas in its constructor before its `pageX` property was initialised; fixed in `VsCompanion` and pinned by `CompanionFirstFrameTest` (Robolectric).

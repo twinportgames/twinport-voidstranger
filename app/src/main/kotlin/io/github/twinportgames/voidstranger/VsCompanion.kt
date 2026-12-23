@@ -132,8 +132,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         root.addView(nativeView, FrameLayout.LayoutParams(-1, -1))
         root.addView(edit, FrameLayout.LayoutParams(4, 4))
         nativeView.onTouch = ::touch
-        loadLayers()
-        nativeView.redraw()
+        // The first render is in the init block at the end of the class, after every property below has its value.
     }
 
     // ---- snapshot from the runner (about every 150 ms) ----
@@ -276,7 +275,11 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     // ---- layout (canvas pixels) ----
 
-    private val pageX = 16
+    /**
+     * A getter, like [pageY] and [rowY], so it has no field to initialise. As a stored property declared below the first render it
+     * still read 0 on that render: the page drew flush left on the companion's first frame and jumped into place on the next redraw.
+     */
+    private val pageX get() = PAGE_X
     /** With the FPS bar off the page and the buttons move down a little, so the screen keeps an even margin. */
     private val pageY get() = if (host.fpsEnabled()) 20 else 24
     private val rowY get() = if (host.fpsEnabled()) 153 else 162
@@ -424,5 +427,15 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             else -> if (id.startsWith("sw")) colorIdx = id.substring(2).toInt()
         }
         nativeView.redraw()
+    }
+
+    // Last in the class on purpose: Kotlin runs initialisers in the order they are written, so everything draw() reads is set by now.
+    init {
+        loadLayers()
+        nativeView.redraw()
+    }
+
+    private companion object {
+        const val PAGE_X = 16
     }
 }
