@@ -23,8 +23,8 @@ android {
         applicationId = "io.github.twinportgames.voidstranger" + ((project.findProperty("twinportIdSuffix") as String?) ?: "")
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.0-rc5"
+        versionCode = 8
+        versionName = "0.2.0-rc6"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs {
