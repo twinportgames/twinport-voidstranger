@@ -1,27 +1,34 @@
-# Void Stranger for Android (Twinport)
+# Twinport Void Stranger
 
-An Android app that plays **Void Stranger** from **your own copy** of the game. It runs the game with the open-source [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner, with native gamepad support, and shows a companion screen (floor, notebook) on dual-screen handhelds such as the Retroid Pocket Duo. It is part of the Twinport series of Android ports.
+Void Stranger for Android (Twinport) plays **Void Stranger** from **your own copy** of the game. It runs the game with the open-source [Butterscotch](https://github.com/ButterscotchRunner/Butterscotch) GameMaker runner, with native gamepad support, and shows a companion screen (the game's HUD row and a notebook) on dual-screen handhelds such as the Retroid Pocket Duo. It is part of the Twinport series of Android ports.
 
-The app contains no game data. You import the game from your own Steam install, and it never leaves your device. The app has no network access, ads, billing, analytics or updater.
+The app contains no game data. You import the game from your own Steam install, and it never leaves your device. The app has no network access, ads, billing, analytics or updater, and its only permission is `REORDER_TASKS` (it keeps its game window in front of the handheld's launcher).
 
-*Void Stranger is a game by System Erasure. This project is **not affiliated with or endorsed by** System Erasure or Butterscotch. Please buy the game.*
+*Void Stranger is a game by System Erasure. This project is not affiliated with or endorsed by System Erasure or Butterscotch. Please buy the game.*
 
-## What you need
+## Install
 
-- **Your own copy of Void Stranger on Steam**, the Windows build, **version 1.1.3** (Steam app 2121980, depot 2121981, manifest 6229122826867526209). This is the version the app was tested with. Another version may import, but the app warns you first (see below).
-- An **arm64 Android device**, Android 11 or newer.
-- Free space: about 310 MB for the game data (it goes to the SD card when there is one), plus the app.
-- A gamepad is recommended. The game was tested on a Retroid Pocket Duo.
+[![Add Twinport Void Stranger to Obtainium](docs/badge_obtainium.png)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fapp%2F%257B%2522id%2522%253A%2522io.github.twinportgames.voidstranger%2522%252C%2522url%2522%253A%2522https%253A%252F%252Fgithub.com%252Ftwinportgames%252Ftwinport-voidstranger%2522%252C%2522author%2522%253A%2522twinportgames%2522%252C%2522name%2522%253A%2522Twinport%2520Void%2520Stranger%2522%252C%2522additionalSettings%2522%253A%2522%257B%255C%2522apkFilterRegEx%255C%2522%253A%255C%2522%255Etwinport%255C%255C%255C%255C-voidstranger-%255B0-9%255D%255B0-9.%255D%252A%255C%255C%255C%255C.apk%2524%255C%2522%257D%2522%257D)
 
-## Installing and importing the game
+Or download `twinport-voidstranger-0.2.0.apk` from the [releases page](https://github.com/twinportgames/twinport-voidstranger/releases) and install it. Releases are signed with one Twinport key, so each one installs over the last and keeps your saves. There is no in-app updater yet: use Obtainium, or install the new APK over the old one.
 
-1. Install the APK from the releases page.
-2. Get the game's folder from your PC onto the device (copy it, or zip it). The folder that holds `data.win` must be reachable from the Android file picker. On Android 11 and newer the picker cannot open another app's folder or the top of an SD card, so put the folder in a normal place such as `Download` or a new folder on the SD card.
-3. Open the app and tap **IMPORT FOLDER** (pick the folder that contains `data.win`) or **IMPORT ZIP**.
-4. The app needs these five files: `data.win`, `audiogroup1.dat`, `audiogroup2.dat`, `voidstranger_data.csv` and `options.ini`. Other files next to `data.win` are copied too, except Windows programs (`.exe`, `.dll`) and the `steamapps` folder.
-5. **Every copy is checked.** Each file is hashed while it is read, then read back from the device and hashed again. If anything is wrong the import stops with a `COPY CORRUPT` message and removes the bad file. **VERIFY FILES** in the launcher re-checks everything later.
-6. **Version check.** After the import the app compares the size and SHA-1 of the five files with Void Stranger 1.1.3. If they differ it shows: *"These files don't match Void Stranger 1.1.3, the version this app was tested with. It may not work correctly."* **CONTINUE** keeps the files and plays anyway (the app remembers your answer for that import, and shows a small note in the launcher). **CANCEL** removes the imported files so you can import another copy. The app never stops you from playing. **VERIFY FILES** runs the same check.
-7. Tap **PLAY**. At the title screen, hold A until the bar fills.
+Requirements: an arm64 Android device, Android 11 or newer. Tested on the Retroid Pocket Duo.
+
+## You need your own Steam copy
+
+The app contains no game data. You need your own copy of Void Stranger on Steam: Steam app 2121980, Windows build 1.1.3 (depot 2121981).
+
+1. Get the game's folder from your PC (the one that holds `data.win`) onto the device, as a folder or a zip. Put it somewhere the Android file picker can open, such as `Download` or a new folder on the SD card.
+2. Open the app and tap **IMPORT FOLDER** (pick the folder that contains `data.win`) or **IMPORT ZIP**.
+3. The app copies `data.win`, `audiogroup1.dat`, `audiogroup2.dat`, `voidstranger_data.csv` and `options.ini` (about 310 MB). Windows programs and the `steamapps` folder are never copied.
+4. Every file is hashed while it is read and again from disk; if anything is wrong the import stops. **VERIFY FILES** in the launcher re-checks later.
+5. Tap **PLAY**.
+
+About 310 MB of free space is needed for the game data (it goes to the SD card when there is one). Saves, settings and notes live in the app's private storage: **EXPORT SAVES** in the launcher writes them to a zip, **IMPORT SAVES** restores one.
+
+**Version check.** After the import the app compares the size and SHA-1 of the five files with Void Stranger 1.1.3. If they differ it warns you: *"These files don't match Void Stranger 1.1.3, the version this app was tested with. It may not work correctly."* **CONTINUE** keeps the files and plays anyway (the app remembers your answer for that import). **CANCEL** removes the imported files so you can import another copy. The app never stops you from playing; **VERIFY FILES** runs the same check.
+
+At the title screen, hold A until the bar fills.
 
 ![The game's opening settings prompt, the first screen after PLAY](docs/screenshots/01-launcher.png)
 
@@ -83,6 +90,7 @@ The runner's bitwise operators now work on 64-bit integers as GameMaker's do (pa
 
 - **Void Stranger** by System Erasure (not included).
 - **Butterscotch** by the Butterscotch authors, the GameMaker runner this app is built on (AGPL-3.0). Our patches to it are in `patches/butterscotch/`.
+- The "Get it on Obtainium" badge (`docs/badge_obtainium.png`) is from [Obtainium](https://github.com/ImranR98/Obtainium) by ImranR98 and contributors, GPL-3.0, unmodified. This project is not affiliated with Obtainium.
 - Twinport: the app, the launcher, the import and save tools, the companion screen and the pixel font (original work).
 
 ## Licence and source

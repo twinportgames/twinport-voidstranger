@@ -38,5 +38,5 @@ Void Stranger for Android plays the PC puzzle adventure by System Erasure native
 
 ## Known issues
 
-- Only Steam build 1.1.3 is supported; other versions are refused at import.
+- Only Steam build 1.1.3 is supported; other versions import with a warning and may not work.
 - Tested on the Retroid Pocket Duo. AYN Thor reports are welcome.

@@ -30,8 +30,15 @@ Our patches to Butterscotch (patches/butterscotch/, applied in this order; all A
   0008  script_execute: treat a script asset from asset_get_index as a SCPT index (fixes Quit Game)
   0009  Add host query: live instance count of an object (the companion shows floor and locusts only while the HUD exists)
   0010  object_is_ancestor: bounds-check the object index and the parent walk (it read objects[-1] and could loop on a cycle)
+  0011  runner: find a legacy tile's layer element from the previous match (the full scan per tile was quadratic)
+  0012  Game art access (sprite frames and font glyphs from the user's own data.win, independent of the runner) and HUD split (hide
+        the HUD row from the picture and hand its pixels to the host; nothing is stored)
+  0013  Bitwise operators work on 64-bit integers, as in GameMaker (& | ^ << >> ~ were done in 32 bits, so a game's own random number
+        generator built from them returned negative numbers; operands typed int32 on both sides keep 32-bit wrap-around)
+  0014  Requirement failures name the game code that was running (before abort() the VM logs the code entry, its self instance and
+        object, the event's object, the bytecode offset and up to eight callers; the hook is a weak symbol)
 
-Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0010 are new here.
+Patches 0001 to 0005 are the V2 spike series (spikes/v2-butterscotch-saves in the Twinport core repo); 0006 to 0014 are new here.
 
 Files in this repository derived from the Butterscotch Android frontend (src/android/frontend, AGPL-3.0):
   engine/src/main/kotlin/io/github/twinportgames/voidstranger/engine/EglHost.kt      (from ButterscotchEGL.kt)
