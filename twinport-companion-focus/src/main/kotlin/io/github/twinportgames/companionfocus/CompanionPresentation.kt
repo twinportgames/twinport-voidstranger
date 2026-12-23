@@ -29,12 +29,27 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
     var onTouchEvent: ((MotionEvent) -> Unit)? = null
     /** Called when a key or joystick event arrived here and was handed to the host: the controller is aimed at this display. */
     var onForwarded: (() -> Unit)? = null
-    /** Called when text entry is switched; CompanionHost suspends its focus guard meanwhile. */
+    /** Called when the companion starts or stops holding the focus for text; CompanionHost stands its focus guard down meanwhile. */
     var onTextEntryChanged: ((Boolean) -> Unit)? = null
 
-    /** True while the companion takes text (a note being typed): the window is focusable so the soft keyboard can attach. */
-    var textEntry = false
-        private set
+    private val entry: TextEntry = TextEntry(object : TextEntry.Effects {
+        override fun applyFocusable() = this@CompanionPresentation.applyFocusable()
+        override fun showKeyboard() = this@CompanionPresentation.showKeyboard()
+        override fun hideKeyboard() = this@CompanionPresentation.hideKeyboard()
+        override fun keyboardVisible(): Boolean = window?.decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        override fun schedule(delayMs: Long) { val d = window?.decorView ?: return; d.removeCallbacks(tick); d.postDelayed(tick, delayMs) }
+        override fun cancelSchedule() { window?.decorView?.removeCallbacks(tick) }
+        override fun holdChanged(held: Boolean) { if (!held) hideSystemBars(); onTextEntryChanged?.invoke(held) }
+    })
+    private val tick: Runnable = Runnable { entry.onTick() }
+    private var textEditor: View? = null
+    private var softInputBefore: Int? = null
+
+    /** True while a note is typed: the soft keyboard's keys and Back stay with the companion. */
+    val textEntry: Boolean get() = entry.typing
+
+    /** True while the window is focusable for text (a text tool is selected, or a note is typed): the focus guard stands down. */
+    val holdsFocus: Boolean get() = entry.holdsFocus
 
     /** The system focus lock as CompanionHost last read it. Locked to this screen, the window is focusable so the controller's keys arrive here. */
     var focusLock = FocusLock.AUTO
@@ -54,6 +69,11 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
         hideSystemBars()
     }
 
+    override fun onStop() {
+        window?.decorView?.removeCallbacks(tick) // no keyboard retry outlives the window
+        super.onStop()
+    }
+
     /** Immersive on the second display: bars hidden, a swipe shows them briefly. Safe to call again (after the keyboard closes). */
     fun hideSystemBars() {
         window?.insetsController?.let {
@@ -63,31 +83,49 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
     }
 
     /**
-     * Typing mode. On: the window becomes focusable, [editor] (the note's edit view) takes view focus and the soft keyboard is shown
-     * for it; the keyboard's keys and Back stay here, the controller's are still handed to the host, and CompanionHost's focus guard
-     * pauses (the keyboard window taking focus is expected). Off (done, Back, or a tap outside the edit): the keyboard is hidden, the
-     * window is unfocusable again and the host takes the controller back once.
+     * A text tool was selected (true) or left (false). Armed, the window is focusable and CompanionHost's focus guard stands down,
+     * so the touch that starts a note moves the system's display focus here and the keyboard can come up at once. Every key still
+     * goes to the host until a note is typed. Call it before [setTextEntry]; see [TextEntry].
+     */
+    fun armTextEntry(on: Boolean) = entry.arm(on)
+
+    /**
+     * Typing mode. On: the window is focusable, [editor] (the note's edit view) takes view focus and the soft keyboard is asked for
+     * until it is up; the keyboard's keys and Back stay here, the controller's are still handed to the host, and CompanionHost's
+     * focus guard stands down. Off (done, Back, or a tap outside the edit): the keyboard is hidden; unless the window is still
+     * armed ([armTextEntry]) it is unfocusable again and the host takes the controller back once.
      */
     fun setTextEntry(on: Boolean, editor: View? = null) {
-        if (textEntry == on) return
-        textEntry = on
-        val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
         if (on) {
-            applyFocusable()
             textEditor = editor
-            // The flag change reaches the window manager on the next traversal; the keyboard can only attach once the window has focus.
-            editor?.post { editor.requestFocus(); imm?.showSoftInput(editor, 0) }
+            if (softInputBefore == null) window?.let { w ->
+                softInputBefore = w.attributes.softInputMode
+                // Shown by the system itself when the window gains focus with the editor focused, whatever the timing of our own requests.
+                val keepAdjust = w.attributes.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+                w.setSoftInputMode(keepAdjust or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+            }
+            entry.begin()
         } else {
-            val token = (textEditor ?: window?.decorView)?.windowToken
-            if (token != null) imm?.hideSoftInputFromWindow(token, 0)
+            entry.end()
+            softInputBefore?.let { window?.setSoftInputMode(it) }; softInputBefore = null
             textEditor?.clearFocus(); textEditor = null
-            applyFocusable()
-            hideSystemBars()
         }
-        onTextEntryChanged?.invoke(on)
     }
 
-    private var textEditor: View? = null
+    private fun showKeyboard() {
+        val e = textEditor ?: return
+        if (!e.hasFocus()) e.requestFocus()
+        val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        // A start the system refused (no window focus yet, or the other display had the focus) leaves no input connection behind.
+        imm?.restartInput(e)
+        imm?.showSoftInput(e, 0)
+        window?.insetsController?.show(WindowInsets.Type.ime())
+    }
+
+    private fun hideKeyboard() {
+        val token = (textEditor ?: window?.decorView)?.windowToken ?: return
+        context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(token, 0)
+    }
 
     /** Follows the system focus lock: focusable (and handing every key on) while the controller is locked to this screen. */
     fun setFocusLock(lock: FocusLock) {
@@ -99,7 +137,7 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
     private fun applyFocusable() {
         val w = window ?: return
         val flag = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        if (CompanionInput.windowFocusable(textEntry, focusLock)) w.clearFlags(flag) else w.addFlags(flag)
+        if (CompanionInput.windowFocusable(holdsFocus, focusLock)) w.clearFlags(flag) else w.addFlags(flag)
     }
 
     /** Wraps the window's callback: keys and joystick motion go to the host activity, everything else to the Presentation. */
@@ -123,7 +161,14 @@ open class CompanionPresentation(val host: Activity, display: Display) : Present
 
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             CompanionInput.relayTouch(event, event.actionMasked == MotionEvent.ACTION_DOWN, onTouchEvent, onTouch)
-            return base.dispatchTouchEvent(event)
+            val handled = base.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP) entry.onTouchUp() // after the views: this touch may have started the note
+            return handled
+        }
+
+        override fun onWindowFocusChanged(hasFocus: Boolean) {
+            base.onWindowFocusChanged(hasFocus)
+            entry.onWindowFocus(hasFocus)
         }
 
         // Java default methods, delegated by hand so the wrapper changes nothing else.

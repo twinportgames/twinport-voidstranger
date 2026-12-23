@@ -46,6 +46,12 @@ interface CompanionHost {
      * Returns false when there is no companion window (the single-screen drawer), so the caller shows the keyboard itself.
      */
     fun setTextEntry(on: Boolean, editor: View?): Boolean
+    /**
+     * The WRITE tool was selected (true) or left (false) on the companion window: armed, the window is focusable, so the tap on the
+     * page that starts a note moves the system's display focus to the companion's screen and the keyboard comes up at that tap
+     * (twinport-companion-focus, TextEntry). Does nothing in the single-screen drawer.
+     */
+    fun armTextEntry(on: Boolean)
 }
 
 /** When the typing mode of the companion window changes. Pure, so the lifecycle of the notebook's WRITE tool is tested on the JVM. */
@@ -55,6 +61,9 @@ object TextEntryRules {
 
     /** The typing mode to switch to, or null if it stays as it is (a tap on another note moves the editor without toggling the keyboard). */
     fun entryChange(wasOn: Boolean, nowOn: Boolean): Boolean? = if (wasOn == nowOn) null else nowOn
+
+    /** The companion window is armed for text while the WRITE tool is selected in the notebook's edit mode, on the companion screen only. */
+    fun armed(onCompanionWindow: Boolean, editMode: Boolean, writeTool: Boolean): Boolean = onCompanionWindow && editMode && writeTool
 }
 
 /** The note's edit view. Back while the keyboard is up goes to the keyboard first; this sees it before the keyboard does and ends the note instead. */
@@ -108,6 +117,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     /** The companion window holds the keyboard (dual-screen); false in the drawer, where the activity's own window does. */
     private var entryViaWindow = false
     private var editActive = false
+    /** The companion window is focusable for the WRITE tool (see [CompanionHost.armTextEntry]). */
+    private var entryArmed = false
     private var editNote: TextNote? = null
     private var editAt = floatArrayOf(0f, 0f)
 
@@ -209,6 +220,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     fun close() {
         if (closed) return
         save(); closed = true
+        syncArmed()
         handler.removeCallbacksAndMessages(null)
         io.shutdown()
     }
@@ -239,6 +251,12 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         edit.requestFocus(); edit.setSelection(edit.text.length)
         if (TextEntryRules.entryChange(wasActive, true) == true) entryOn()
         nativeView.redraw()
+    }
+
+    /** Keeps the companion window armed exactly while the WRITE tool is selected; called after every tap and when the companion closes. */
+    private fun syncArmed() {
+        val want = !closed && TextEntryRules.armed(host.wide, mode == Mode.EDIT, tool == Tool.WRITE)
+        if (want != entryArmed) { entryArmed = want; host.armTextEntry(want) }
     }
 
     private fun entryOn() {
@@ -426,6 +444,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             "eraser" -> { commitEdit(); tool = Tool.ERASER }
             else -> if (id.startsWith("sw")) colorIdx = id.substring(2).toInt()
         }
+        syncArmed()
         nativeView.redraw()
     }
 
