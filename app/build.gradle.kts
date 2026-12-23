@@ -52,7 +52,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     sourceSets["main"].java.srcDir("src/main/kotlin")
     sourceSets["test"].java.srcDir("src/test/kotlin")
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true } // resources: Robolectric (CompanionFirstFrameTest)
 }
 
 dependencies {
@@ -61,6 +61,7 @@ dependencies {
     implementation(project(":twinport-companion-focus"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20231013")
+    testImplementation("org.robolectric:robolectric:4.14.1") // real View measure, layout and draw on the JVM (the companion's first frame)
 }
 
 if (!twinportCanSign) {
