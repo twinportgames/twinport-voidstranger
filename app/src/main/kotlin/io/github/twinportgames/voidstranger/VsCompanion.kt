@@ -14,6 +14,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import io.github.twinportgames.core.DeleteConfirm
 import io.github.twinportgames.core.Hit
 import io.github.twinportgames.core.NativeBitmap
 import io.github.twinportgames.core.NativeImage
@@ -104,7 +105,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private var tool = Tool.PEN
     private var colorIdx = 0
     private var pageMenu = false
-    private var deleteArmed = false
+    private val confirm = DeleteConfirm()
     private var flashText: String? = null
     private var pressed: String? = null
 
@@ -199,10 +200,18 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     private fun flip(d: Int) { commitEdit(); pageMenu = false; if (notebook.flip(d)) { loadLayers(); changed() } }
 
     private fun deletePage() {
-        val gone = notebook.deleteCurrent() ?: return
-        pageMenu = false; deleteArmed = false
-        loadLayers(); changed(); flash("DELETED " + (gone.tag ?: ""))
+        notebook.deleteCurrent(keepForUndo = true) ?: return
+        pageMenu = false
+        loadLayers(); changed(); flash("PAGE DELETED")
     }
+
+    private fun undoDelete() {
+        notebook.undoDelete() ?: return
+        loadLayers(); changed(); flash("PAGE RESTORED")
+    }
+
+    /** Ink, a note, a SHOT or an undo step is a notebook change: the held page is let go and the next save cleans up its layers. */
+    private fun edited() { notebook.expireUndo() }
 
     private fun flash(msg: String) { flashText = msg; nativeView.redraw(); handler.postDelayed({ flashText = null; if (!closed) nativeView.redraw() }, 1500) }
 
@@ -219,7 +228,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     fun close() {
         if (closed) return
-        save(); closed = true
+        notebook.expireUndo(); save(); closed = true
         syncArmed()
         handler.removeCallbacksAndMessages(null)
         io.shutdown()
@@ -233,7 +242,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         host.captureGame { img ->
             if (closed) return@captureGame
             if (img == null) { flash("SHOT FAILED"); return@captureGame }
-            p.hasSnapshot = true
+            p.hasSnapshot = true; edited()
             val bmp = Bitmap.createBitmap(img.pixels, img.w, img.h, Bitmap.Config.ARGB_8888)
             io.execute { try { File(host.notesDir(), p.snapshotFile).also { host.notesDir().mkdirs() }.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } catch (_: Exception) {} }
             if (page() === p) snap = img
@@ -278,6 +287,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         if (!keepEntry) entryOff()
         val p = page()
         if (p != null) {
+            if (note != null || txt.isNotEmpty()) edited()
             if (note != null) { if (txt.isEmpty()) p.removeNote(note) else p.editNote(note, txt) }
             else if (txt.isNotEmpty()) p.addNote(TextNote(editAt[0], editAt[1], txt, inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]))
         }
@@ -307,8 +317,11 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         add(pageRect())
         if (mode == Mode.BROWSE) {
             add(Hit(0, 64, 16, 40, "left")); add(Hit(240, 64, 16, 40, "right"))
-            if (pageMenu) { for (i in 0 until 4) add(Hit(16 + i * 56, rowY, 52, 18, "pm$i")) }
-            else { add(Hit(16, rowY, 40, 18, "add")); add(Hit(72, rowY, 112, 18, "label")) }
+            if (pageMenu) { for (i in 0 until 4) add(Hit(MENU_X[i], rowY, MENU_W[i], 18, "pm$i")) }
+            else if (!confirm.isOpen) {
+                add(Hit(16, rowY, 40, 18, "add")); add(Hit(72, rowY, 112, 18, "label"))
+                if (notebook.canUndoDelete) add(Hit(192, rowY, 48, 18, "undo"))
+            }
         } else {
             for (i in 0 until 5) add(Hit(2 + i * 51, rowY, 48, 18, "tb$i"))
             add(Hit(0, 28, 16, 20, "pen")); add(Hit(0, 52, 16, 16, "eraser"))
@@ -341,7 +354,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         if (mode == Mode.BROWSE) drawBrowse(bm, p) else drawEdit(bm, p)
         // The FPS counter, only when switched on in the launcher: a bar in the style of the HUD row, closing the screen at the bottom.
         if (host.fpsEnabled()) { bm.rect(0, 176, Screens.COMP_W, 16, s.ink); f.drawCentered(bm, 128, 176, "$fps fps", s.bg) }
-        flashText?.let { bm.rect(pageX, pageY + PageRender.H - 14, f.width(it) + 8, 14, s.ink); f.draw(bm, pageX + 4, pageY + PageRender.H - 14, it, s.bg) }
+        if (confirm.isOpen) drawConfirm(bm)
+        flashText?.let { bm.rect(pageX, pageY + PageRender.H - 18, f.width(it) + 8, 18, s.ink); f.draw(bm, pageX + 4, pageY + PageRender.H - 17, it, s.bg) }
     }
 
     private fun strokeColor() = inkColors()[colorIdx.coerceAtMost(inkColors().size - 1)]
@@ -361,13 +375,26 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         val s = shades; val f = look.font
         look.art?.arrowLeft?.let { bm.blit(it, 0, 76, s) }; look.art?.arrowRight?.let { bm.blit(it, 240, 76, s) }
         if (pageMenu) {
-            val labels = listOf("MOVE <", "MOVE >", if (deleteArmed) "SURE?" else "DELETE", "BACK")
-            for (i in 0 until 4) button(bm, Hit(16 + i * 56, rowY, 52, 18, "pm$i"), labels[i], on = i == 2 && deleteArmed)
+            val labels = listOf("MOVE <", "MOVE >", "DELETE PAGE", "BACK")
+            for (i in 0 until 4) button(bm, Hit(MENU_X[i], rowY, MENU_W[i], 18, "pm$i"), labels[i])
             return
         }
+        if (confirm.isOpen) { f.drawCentered(bm, 128, rowY + 2, "page ${notebook.index + 1}/${notebook.pages.size}", s.dim); return }
         button(bm, Hit(16, rowY, 40, 18, "add"), "+")
-        f.drawCentered(bm, 128, rowY + 2, if (p == null) "no pages" else "page ${notebook.index + 1}/${notebook.pages.size}", s.ink)
-        p?.tag?.let { f.drawRight(bm, 240, rowY + 2, it, s.dim) }
+        // "page N/M" opens the page menu, so it is a button like the others
+        if (p == null) f.drawCentered(bm, 128, rowY + 2, "no pages", s.ink)
+        else button(bm, Hit(72, rowY, 112, 18, "label"), "page ${notebook.index + 1}/${notebook.pages.size}")
+        if (notebook.canUndoDelete) button(bm, Hit(192, rowY, 48, 18, "undo"), "UNDO")
+        else p?.tag?.let { f.drawRight(bm, 240, rowY + 2, it, s.dim) }
+    }
+
+    /** "DELETE THIS PAGE?" on the page: NO filled (the default), YES in plain brackets. Geometry is [DeleteConfirm]'s. */
+    private fun drawConfirm(bm: NativeBitmap) {
+        val s = shades; val f = look.font; val b = DeleteConfirm.box(pageY)
+        bm.rect(b.x, b.y, b.w, b.h, s.bg); bm.frame(b.x, b.y, b.w, b.h, s.mid)
+        f.drawCentered(bm, 128, b.y + 9, "DELETE THIS PAGE?", s.ink)
+        button(bm, DeleteConfirm.yes(pageY), "YES")
+        button(bm, DeleteConfirm.no(pageY), "NO", on = true)
     }
 
     private fun drawEdit(bm: NativeBitmap, p: NotebookPage?) {
@@ -395,6 +422,16 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
     // ---- touch ----
 
     private fun touch(action: Int, x: Int, y: Int): Boolean {
+        if (confirm.isOpen) {
+            if (action == MotionEvent.ACTION_UP) {
+                when (confirm.tap(x, y, pageY)) {
+                    DeleteConfirm.Answer.YES -> deletePage()
+                    else -> {}
+                }
+                nativeView.redraw()
+            }
+            return true
+        }
         val id = idAt(x, y)
         // ink and notes on the page
         if (mode == Mode.EDIT && (tool == Tool.PEN || tool == Tool.ERASER)) {
@@ -406,7 +443,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
                 if (action == MotionEvent.ACTION_MOVE) { val n = PageRender.toNorm(p, x - pageX, y - pageY); live!!.add(n[0]); live!!.add(n[1]); nativeView.redraw(); return true }
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     val pts = live!!.toList(); live = null
-                    p.addStroke(Stroke(strokeColor(), strokeSize(), tool == Tool.ERASER, pts)); changed(); return true
+                    p.addStroke(Stroke(strokeColor(), strokeSize(), tool == Tool.ERASER, pts)); edited(); changed(); return true
                 }
             }
         }
@@ -428,17 +465,18 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             "left" -> flip(-1)
             "right" -> flip(1)
             "add" -> addPage()
-            "label" -> if (page() != null) { pageMenu = true; deleteArmed = false }
+            "label" -> if (page() != null) pageMenu = true
+            "undo" -> undoDelete()
             "pm0" -> { if (notebook.moveCurrent(-1)) changed() }
             "pm1" -> { if (notebook.moveCurrent(1)) changed() }
-            "pm2" -> if (deleteArmed) deletePage() else deleteArmed = true
-            "pm3" -> { pageMenu = false; deleteArmed = false }
+            "pm2" -> { pageMenu = false; confirm.open() }
+            "pm3" -> pageMenu = false
             "page" -> if (mode == Mode.BROWSE) { ensurePage(); mode = Mode.EDIT; tool = Tool.PEN }
                 else if (tool == Tool.WRITE) { val p = ensurePage(); val q = PageRender.toNorm(p, x - pageX, y - pageY); val n = noteAt(p, x - pageX, y - pageY); beginEdit(n, q[0], q[1]) }
             "tb0" -> { commitEdit(); tool = Tool.WRITE }
             "tb1" -> shot()
             "tb2" -> { commitEdit(); tool = Tool.PEN }
-            "tb3" -> { commitEdit(); page()?.let { if (it.undo()) changed() } }
+            "tb3" -> { commitEdit(); page()?.let { if (it.undo()) { edited(); changed() } } }
             "tb4" -> { commitEdit(); mode = Mode.BROWSE; changed() }
             "pen" -> { commitEdit(); tool = Tool.PEN }
             "eraser" -> { commitEdit(); tool = Tool.ERASER }
@@ -456,5 +494,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     private companion object {
         const val PAGE_X = 16
+        /** The page menu: four boxes across the row (the sheet's cut, so DELETE PAGE fits). */
+        val MENU_X = intArrayOf(4, 62, 120, 214)
+        val MENU_W = intArrayOf(54, 54, 90, 38)
     }
 }

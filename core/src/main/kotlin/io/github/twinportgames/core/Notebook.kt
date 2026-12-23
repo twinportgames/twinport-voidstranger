@@ -108,23 +108,51 @@ class Notebook(private val idSource: () -> String = { java.util.UUID.randomUUID(
     fun addPage(tag: String?): NotebookPage {
         val p = NotebookPage(newPageId(), tag, clock())
         val at = if (pages.isEmpty()) 0 else index + 1
+        held = null
         pages.add(at, p)
         index = at
         return p
     }
 
-    /** Deletes the current page. The page that takes its place (or the new last page) becomes current. */
-    fun deleteCurrent(): NotebookPage? {
+    /** The page deleted last and the slot it left, held for [undoDelete] until the next notebook change. Not persisted. */
+    private var held: NotebookPage? = null
+    private var heldSlot = 0
+    val canUndoDelete get() = held != null
+    /** The held page, so the file clean-up can keep its layers. */
+    val heldPage: NotebookPage? get() = held
+
+    /** Drops the held page; its layer files are then orphans again. Call on every notebook change and when the game closes. */
+    fun expireUndo() { held = null }
+
+    /**
+     * Deletes the current page. The page that takes its place (or the new last page) becomes current.
+     * With [keepForUndo] the page and its slot are held for [undoDelete] (a held page from before is dropped).
+     */
+    fun deleteCurrent(keepForUndo: Boolean = false): NotebookPage? {
         if (pages.isEmpty()) return null
+        val slot = index
         val gone = pages.removeAt(index)
+        held = if (keepForUndo) gone else null
+        heldSlot = slot
         index = index.coerceAtMost(pages.size - 1).coerceAtLeast(0)
         return gone
+    }
+
+    /** Puts the held page back in its old slot, with its ink, notes and undo steps, and shows it. Null if nothing is held. */
+    fun undoDelete(): NotebookPage? {
+        val p = held ?: return null
+        held = null
+        val at = heldSlot.coerceIn(0, pages.size)
+        pages.add(at, p)
+        index = at
+        return p
     }
 
     /** Moves the current page one place by [delta] (-1 earlier, +1 later). False at either end. */
     fun moveCurrent(delta: Int): Boolean {
         val to = index + delta
         if (pages.isEmpty() || to !in pages.indices) return false
+        held = null
         pages.add(to, pages.removeAt(index))
         index = to
         return true
@@ -142,7 +170,7 @@ class Notebook(private val idSource: () -> String = { java.util.UUID.randomUUID(
 
     /** PNG layer file names that pages use. Anything else of that kind in the folder is an orphan. */
     fun referencedFiles(): Set<String> = buildSet {
-        for (p in pages) { if (p.hasSnapshot) add(p.snapshotFile); if (p.hasInkBase) add(p.inkFile) }
+        for (p in pages + listOfNotNull(held)) { if (p.hasSnapshot) add(p.snapshotFile); if (p.hasInkBase) add(p.inkFile) }
     }
 
     fun toJson(): JSONObject = JSONObject().apply {

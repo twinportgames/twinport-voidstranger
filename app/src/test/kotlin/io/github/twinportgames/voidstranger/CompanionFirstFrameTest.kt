@@ -36,6 +36,7 @@ class CompanionFirstFrameTest {
             override fun fpsEnabled() = false
             override fun captureGame(onResult: (NativeImage?) -> Unit) = onResult(null)
             override fun setTextEntry(on: Boolean, editor: View?) = false
+            override fun armTextEntry(on: Boolean) {}
         })
     }
 
