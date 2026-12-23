@@ -10,6 +10,9 @@ class CoverLifecycleTest {
         var up = false
         override fun show(): Boolean { if (available) { up = true; log += "$name shown" }; return available }
         override fun dismiss() { up = false; log += "$name dismissed" }
+        /** Windows let go by [retire] that are still on screen under the current one. */
+        var under = 0
+        override fun retire(): () -> Unit { up = false; under++; return { under--; log += "$name old window dismissed" } }
         override fun yielded() { log += "$name yielded" }
     }
 
@@ -191,6 +194,113 @@ class CoverLifecycleTest {
         a.reshow(); assertFalse("a new window has no frame", a.drawn); assertTrue(cover.up)
         a.onFirstFrame(); assertTrue(a.drawn)
         a.onStop(); assertFalse(a.drawn); a.onFirstFrame(); assertFalse("a frame callback after the window went is ignored", a.drawn)
+        assertEquals(0, cover.under); assertEquals(0, timer.pending)
+    }
+
+    /** HF2: a focus reclaim took the cover down before it showed the new one, so the second display could show the home screen once. */
+    @Test fun reshowKeepsTheOldWindowUntilTheNewOneHasDrawn() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        assertTrue(a.reshow())
+        assertTrue(cover.up); assertEquals("the old window is still underneath", 1, cover.under); assertTrue(a.shown)
+        assertEquals(listOf("game shown", "game shown"), log)
+        timer.advance(120); assertEquals(1, cover.under)
+        a.onFirstFrame()
+        timer.advance(49); assertEquals("the frame is submitted, not yet on the glass", 1, cover.under)
+        timer.advance(1); assertEquals(0, cover.under)
+        assertTrue(cover.up); assertTrue(a.shown); assertTrue(a.drawn)
+        assertEquals(listOf("game shown", "game shown", "game old window dismissed"), log)
+        assertEquals(0, timer.pending)
+        timer.advance(1000); a.onStop()
+        assertEquals("taken down once, and the activity is never told it yielded", listOf("game shown", "game shown", "game old window dismissed", "game dismissed"), log)
+    }
+
+    @Test fun aReshownWindowThatNeverDrawsLosesTheOldOneAtTheTimeout() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        a.reshow()
+        timer.advance(499); assertEquals(1, cover.under)
+        timer.advance(1); assertEquals("never two windows for longer than the timeout", 0, cover.under); assertTrue(cover.up)
+        a.onFirstFrame(); timer.advance(1000) // a late frame changes nothing
+        assertEquals(listOf("game shown", "game shown", "game old window dismissed"), log)
+        assertEquals(0, timer.pending)
+    }
+
+    @Test fun aSecondReshowBeforeTheFirstHasDrawnAddsNoThirdWindow() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        a.reshow(); timer.advance(100)
+        assertTrue(a.reshow())
+        assertEquals(1, cover.under); assertEquals(listOf("game shown", "game shown"), log)
+        a.onFirstFrame(); timer.advance(50)
+        assertEquals(0, cover.under)
+        assertTrue("once the handoff is over a reshow replaces the window again", a.reshow())
+        assertEquals(1, cover.under)
+        assertEquals(listOf("game shown", "game shown", "game old window dismissed", "game shown"), log)
+    }
+
+    @Test fun stopOrDestroyDuringAReshowTakesBothWindowsDown() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        a.reshow(); a.onPause(); a.onStop() // Home before the new window drew
+        assertFalse(cover.up); assertEquals("nothing of ours stays on the second display after Home", 0, cover.under)
+        assertEquals(0, timer.pending)
+        a.onStart(); a.onResume(); a.onFirstFrame(); a.reshow()
+        a.onFinish(destroyed = true)
+        assertFalse(cover.up); assertEquals(0, cover.under); assertEquals(0, timer.pending)
+        a.onFirstFrame(); timer.advance(1000)
+        assertEquals(listOf("game shown", "game shown", "game dismissed", "game old window dismissed", "game shown", "game shown", "game dismissed", "game old window dismissed"), log)
+    }
+
+    @Test fun aReshowThatFindsNoDisplayTakesTheOldWindowDownAndEnsureBringsACoverBack() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        cover.available = false
+        assertFalse(a.reshow())
+        assertFalse(a.shown); assertEquals(0, cover.under); assertEquals(0, timer.pending)
+        cover.available = true
+        assertTrue(a.ensure()); assertTrue(cover.up)
+        assertEquals(listOf("game shown", "game old window dismissed", "game shown"), log)
+    }
+
+    @Test fun theSystemTakingTheNewWindowDuringAReshowTakesTheOldOneToo() {
+        val (a, cover) = activity("game")
+        a.onStart(); a.onResume(); a.onFirstFrame()
+        a.reshow()
+        cover.up = false; a.onCoverLost() // display removed
+        assertEquals(0, cover.under); assertEquals(0, timer.pending)
+        assertTrue(a.ensure()); assertTrue(cover.up)
+    }
+
+    /** PLAY right after a reclaim in the launcher: the game's cover takes over from the launcher's new window; the old one does not linger. */
+    @Test fun anotherActivityTakingOverDuringAReshowLeavesOneCover() {
+        val (launcher, lc) = activity("launcher")
+        val (game, gc) = activity("game")
+        launcher.onStart(); launcher.onResume(); launcher.onFirstFrame()
+        launcher.reshow(); launcher.onFirstFrame() // drawn, its old window inside the 50 ms
+        launcher.onPause(); game.onStart(); game.onResume()
+        assertEquals("only one cover waits underneath", 0, lc.under); assertTrue(lc.up); assertTrue(gc.up)
+        game.onFirstFrame(); timer.advance(50); launcher.onStop()
+        assertFalse(lc.up); assertEquals(0, lc.under); assertTrue(gc.up)
+        assertEquals(0, timer.pending)
+        // And the way back, with the game mid-reshow when the launcher (not yet drawn) returns.
+        game.reshow()
+        game.onPause(); launcher.onStart(); launcher.onResume()
+        assertEquals(0, gc.under); assertTrue("the game's cover waits for the launcher's first frame", gc.up)
+        launcher.onFirstFrame(); timer.advance(50)
+        assertFalse(gc.up); assertTrue(lc.up); assertEquals(0, timer.pending)
+    }
+
+    /** A paused or finished activity is not re-shown (the guard is off then); the call must not put a second window up. */
+    @Test fun reshowWhileHandingOverToAnotherActivityDoesNothing() {
+        val (launcher, lc) = activity("launcher")
+        val (game, gc) = activity("game")
+        launcher.onStart(); launcher.onResume(); launcher.onFirstFrame()
+        launcher.onPause(); game.onStart(); launcher.onStop()
+        assertFalse(launcher.reshow())
+        assertTrue(lc.up); assertEquals(0, lc.under); assertTrue(gc.up)
+        game.onFirstFrame(); timer.advance(50)
+        assertFalse(lc.up); assertEquals(listOf("launcher shown", "game shown", "launcher dismissed", "launcher yielded"), log)
     }
 
     @Test fun guardIsInactiveWhenNotResumed() {
@@ -217,6 +327,9 @@ class CoverLifecycleTest {
         cover.up = false; a.onCoverLost()
         assertTrue(a.ensure()); assertTrue(cover.up)
         assertTrue(a.reshow())
-        assertEquals(listOf("game shown", "game shown", "game dismissed", "game shown"), log)
+        assertEquals(listOf("game shown", "game shown", "game shown"), log)
+        assertEquals("the window before the reshow waits underneath", 1, cover.under)
+        timer.advance(500)
+        assertEquals(listOf("game shown", "game shown", "game shown", "game old window dismissed"), log)
     }
 }

@@ -108,11 +108,16 @@ class HeldKeys {
  * system's home screen visible for a frame or two. Plain logic over a [Cover], so it is unit tested; CompanionHost supplies
  * the real window.
  */
-class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners = CoverOwners.process) {
+class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners = CoverOwners.process) : OutgoingCover {
     interface Cover {
         /** Puts the window up. False when there is no second display or the system refused. */
         fun show(): Boolean
         fun dismiss()
+        /**
+         * Lets go of the window that is up without taking it down, so the next [show] puts a second one above it. The returned
+         * function takes the old window down; [CoverOwners] calls it once the new one has drawn.
+         */
+        fun retire(): () -> Unit
         /** The window was taken down because another of our activities took the cover over (not by this activity's own stop). */
         fun yielded() {}
     }
@@ -128,7 +133,7 @@ class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners =
     val guardActive: Boolean get() = resumed && !finished
 
     /** Still entitled to a cover: started and not finishing. */
-    internal val wantsCover: Boolean get() = started && !finished
+    override val wantsCover: Boolean get() = started && !finished
 
     fun onStart() { started = true; ensure() }
     fun onResume() { started = true; resumed = true; ensure() }
@@ -158,8 +163,21 @@ class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners =
     /** The system took the window away (display removed or changed); [ensure] puts it back. */
     fun onCoverLost() { shown = false; drawn = false; owners.release(this) }
 
-    /** Takes the window down and puts it up again, to come back above anything that was started over it. */
-    fun reshow(): Boolean { if (shown) { cover.dismiss(); shown = false; drawn = false }; return ensure() }
+    /**
+     * Puts a new window up above the one that is up, to come back above anything that was started over it. The old window stays
+     * underneath until the new one has drawn (the same handoff as between two activities, see [CoverOwners]): taking it down
+     * first showed the home screen for a frame at every focus reclaim.
+     */
+    fun reshow(): Boolean {
+        if (!shown || !wantsCover) return ensure()
+        if (owners.isReplacing(this)) return true // the window of the last reshow has not drawn yet: it is already on its way to the top
+        val old = RetiredCover(cover.retire())
+        drawn = false
+        shown = cover.show()
+        if (!shown) { old.yieldCover(); owners.release(this); return false } // the second display went in between
+        owners.replace(this, old)
+        return true
+    }
 
     private fun drop(now: Boolean) {
         // Handing over to an incoming cover that has not drawn yet: ours stays until it has (CoverOwners takes it down, at the latest
@@ -169,7 +187,21 @@ class CoverLifecycle(private val cover: Cover, private val owners: CoverOwners =
         owners.release(this)
     }
 
-    internal fun yieldCover() { if (shown) { shown = false; drawn = false; cover.dismiss(); cover.yielded() } }
+    override fun yieldCover() { if (shown) { shown = false; drawn = false; cover.dismiss(); cover.yielded() } }
+}
+
+/** A cover that waits underneath a new one during a handoff: another activity's, or the same activity's window before a reshow. */
+internal interface OutgoingCover {
+    /** Its activity is still started and not finishing, so it keeps the cover if the incoming one goes before it drew. */
+    val wantsCover: Boolean
+    fun yieldCover()
+}
+
+/** The window an activity replaced in [CoverLifecycle.reshow]. Its activity already has the new one, so it never takes the cover back. */
+internal class RetiredCover(private val takeDown: () -> Unit) : OutgoingCover {
+    private var down = false
+    override val wantsCover: Boolean get() = false
+    override fun yieldCover() { if (!down) { down = true; takeDown() } }
 }
 
 /** Runs [task] once after [delayMs] unless the returned function is called first. The main thread's handler in the app, a fake in tests. */
@@ -184,10 +216,14 @@ fun interface CoverTimer {
  * a window that never draws cannot leave two covers up. The outgoing activity's own onStop inside that time does not take its
  * window down. If the incoming cover goes away before it drew, the outgoing one keeps the cover if it is still started and loses
  * it otherwise. An incoming activity with no cover (single-screen) never claims, so nothing here runs for it.
+ *
+ * The same handoff serves one activity replacing its own window ([replace], the focus guard's reshow): the old window is the
+ * outgoing cover, and it goes at the first frame of the new one plus [settleMs], at [timeoutMs], or with the new one.
  */
 class CoverOwners(private val timer: CoverTimer, private val timeoutMs: Long = HANDOFF_TIMEOUT_MS, private val settleMs: Long = HANDOFF_SETTLE_MS) {
     private var owner: CoverLifecycle? = null
-    private var outgoing: CoverLifecycle? = null
+    private var outgoing: OutgoingCover? = null
+    private var replacing: CoverLifecycle? = null // the owner, while [outgoing] is its own retired window
     private var cancel: (() -> Unit)? = null
 
     fun isOutgoing(c: CoverLifecycle): Boolean = outgoing === c
@@ -197,7 +233,21 @@ class CoverOwners(private val timer: CoverTimer, private val timeoutMs: Long = H
         val old = owner; owner = c
         if (outgoing === c) endHandoff(dismiss = false) // it came back (launcher restarted) before its successor drew
         if (old == null || !old.shown) return
-        if (c.drawn) { old.yieldCover(); return }
+        if (c.drawn) { endHandoff(dismiss = true); old.yieldCover(); return }
+        wait(old)
+    }
+
+    /** True while [c]'s own retired window still waits under its new one. */
+    fun isReplacing(c: CoverLifecycle): Boolean = replacing === c
+
+    /** [c] put a new window up above its own; [old] is the one underneath, which goes once the new one has drawn. */
+    internal fun replace(c: CoverLifecycle, old: OutgoingCover) {
+        claim(c) // nothing when it already owns the cover
+        wait(old) // a cover still waiting from an earlier handoff goes now: the retired window is above it and has pixels
+        replacing = c
+    }
+
+    private fun wait(old: OutgoingCover) {
         endHandoff(dismiss = true) // only one cover waits underneath
         outgoing = old
         cancel = timer.schedule(timeoutMs) { cancel = null; endHandoff(dismiss = true) }
@@ -220,12 +270,12 @@ class CoverOwners(private val timer: CoverTimer, private val timeoutMs: Long = H
         // The incoming cover went before the handoff completed: the outgoing activity keeps the cover if it is still in front.
         val keeps = o.wantsCover
         endHandoff(dismiss = !keeps)
-        if (keeps) owner = o
+        if (keeps && o is CoverLifecycle) owner = o
     }
 
     private fun endHandoff(dismiss: Boolean) {
         cancel?.invoke(); cancel = null
-        val o = outgoing; outgoing = null
+        val o = outgoing; outgoing = null; replacing = null
         if (dismiss) o?.yieldCover()
     }
 

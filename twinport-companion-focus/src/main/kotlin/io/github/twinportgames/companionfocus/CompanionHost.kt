@@ -22,7 +22,8 @@ import android.view.WindowManager
  *
  * Cover: the companion is up from onStart to onStop and is dismissed when the activity finishes, so nothing of ours is left on
  * the second display after Home. Between two of our activities the incoming one takes the cover over without a gap: the
- * outgoing window stays underneath until the incoming one has drawn its first frame (at most 500 ms, see [CoverOwners]).
+ * outgoing window stays underneath until the incoming one has drawn its first frame (at most 500 ms, see [CoverOwners]). The
+ * focus guard's re-show replaces the activity's own window the same way.
  *
  * Focus guard: only while resumed. When the activity stops being the top resumed one (another display took the controller),
  * it brings its own task to the front again, which moves display focus back. It never acts after onPause, and not while the
@@ -101,6 +102,16 @@ class CompanionHost(
             p.setOnDismissListener(null)
             try { p.dismiss() } catch (e: IllegalArgumentException) { /* its display is already gone */ }
             log("companion dismissed")
+        }
+
+        override fun retire(): () -> Unit {
+            val p = presentation ?: return {}
+            presentation = null
+            p.setOnDismissListener(null) // from here on it is only the picture underneath; the new window reports losses
+            return {
+                try { p.dismiss() } catch (e: IllegalArgumentException) { /* its display is already gone */ }
+                log("companion dismissed (replaced)")
+            }
         }
 
         override fun yielded() = report()
