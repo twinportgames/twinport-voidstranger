@@ -65,9 +65,43 @@ class DownloaderTest {
         fails(UpdateException.Reason.NETWORK, dl(FakeCerts(setOf(series), setOf(series))), offer())
     }
 
+    @Test fun fullDiskIsStorageNotNetwork() {
+        fetcher.downloadError = java.io.IOException("write failed: ENOSPC (No space left on device)")
+        fails(UpdateException.Reason.STORAGE, dl(FakeCerts(setOf(series), setOf(series))), offer())
+    }
+
     @Test fun foreignUrlRejectedBeforeDownload() {
         val o = offer().copy(apk = ReleaseAsset("x.apk", "https://example.com/x.apk", 1))
         fails(UpdateException.Reason.NOT_ALLOWED, dl(FakeCerts(setOf(series), setOf(series))), o)
+        assertTrue(fetcher.requested.isEmpty())
+    }
+}
+
+class DownloaderCancelTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val repo = "o/r-app"
+    private val url = "https://github.com/$repo/releases/download/v2/r-app-2.0.apk"
+    private val bytes = "pretend apk".toByteArray()
+    private val fetcher = FakeFetcher().also { it.files[url] = bytes }
+    private val offer = UpdateOffer(
+        ReleaseInfo("v2", "", "", false, false, "", emptyList()), UpdateManifest(2, 1, false, null),
+        ReleaseAsset("r-app-2.0.apk", url, bytes.size.toLong()), "0".repeat(64),
+    )
+    private val series = "5".repeat(64)
+    private val dl = UpdateDownloader(UpdaterConfig(repo, 1, 34), fetcher, FakeCerts(setOf(series), setOf(series)))
+    private fun dest() = File(tmp.root, "cache/update.apk")
+
+    @Test fun cancelDuringDownloadDeletesPartialFile() {
+        val token = CancelToken()
+        val e = assertThrows(UpdateException::class.java) { dl.download(offer, dest(), token) { _, _ -> token.cancel() } }
+        assertEquals(UpdateException.Reason.CANCELLED, e.reason)
+        assertFalse(dest().exists())
+    }
+
+    @Test fun cancelBeforeStartDownloadsNothing() {
+        val token = CancelToken().also { it.cancel() }
+        val e = assertThrows(UpdateException::class.java) { dl.download(offer, dest(), token) }
+        assertEquals(UpdateException.Reason.CANCELLED, e.reason)
         assertTrue(fetcher.requested.isEmpty())
     }
 }

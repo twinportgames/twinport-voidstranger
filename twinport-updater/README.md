@@ -7,16 +7,17 @@ The shared in-app updater for every Twinport app (ADR 0021). Kotlin Android libr
 ## What it does
 
 - Checks only the app's own repo (`https://api.github.com/repos/<owner>/<repo>/releases/latest`; the release list when "Include test builds" is on). Anonymous GET, User-Agent `Twinport-Updater/<ver>`, no other headers, no identifiers.
-- `checkIfDue(ui)`: at most once a day, honours the off switch. `checkNow(ui)`: manual; ignores the throttle, the off switch and skip-version. A failed check is silent (retry next day).
+- `checkIfDue(ui)`: at most once a day, and only when `prefs.autoCheck` is on, which it is **not** by default (P7, provisional: see `docs/provisional-picks.md`). `checkNow(ui)`: manual; ignores the throttle, the off switch and skip-version. A failed check is silent (retry next day).
+- `cancelDownload()` / `isDownloading` stop a download in progress (P10); the partial file is deleted and `UpdateUi.showCancelled()` fires.
 - Offers an update when `update.json.versionCode` is newer than the installed versionCode, and the device and updater can take it (`minAndroid`, `minUpdaterVersion`).
 - Downloads to the cache dir, then verifies the SHA-256 against `SHA256SUMS` and that the APK's signing certificate equals the installed app's (`getPackageArchiveInfo` + `GET_SIGNING_CERTIFICATES`). Optional pin: `expectedCertSha256`; if set, the signer must equal BOTH the pin and the installed cert. Any failure deletes the file.
 - Installs through the `PackageInstaller` session API. If "install unknown apps" is off, `UpdateUi.showNeedsInstallPermission` fires; the user grants it themselves, it is never automated.
-- Known update managers (Obtainium, Recompa) that installed the app turn the automatic check off by default and `managedByText` ("Updates managed by Obtainium") is shown in Settings. The user's explicit toggle overrides it; the manual check always works. Installs through Shizuku or root may report another installer.
+- Known update managers (Obtainium, Recompa) that installed the app: `settingsState` (P9, provisional) says to hide the manual-check row (`showCheckNow == false`) and show `infoLine` ("Updates managed by Obtainium") instead. The auto-check row stays so the user can switch the in-app updater on; `checkNow` itself still works. Installs through Shizuku or root may report another installer.
 
 ## Integration checklist (per app)
 
 1. **Manifest:** the library's manifest declares `INTERNET` and `REQUEST_INSTALL_PACKAGES`, which merge into the app. This permission is why Android asks the user to allow "install unknown apps".
-2. **Settings, native style:** three rows drawn by the app's own UI kit, bound to the updater: "Automatic update check" (`updater.prefs.autoCheck`), "Include test builds" (`updater.prefs.includeTestBuilds`), "Check for updates now" (calls `checkNow`). Strings: `R.string.twinport_updater_auto_check`, `twinport_updater_include_test_builds`, `twinport_updater_check_now`. If `updater.managedByText != null`, show it as the status line under the first row. No widgets come from the module.
+2. **Settings, native style:** two rows drawn by the app's own UI kit, bound to the updater: "Automatic update check" (`updater.prefs.autoCheck`, off by default) and "Check for updates now" (calls `checkNow`). There is no "Include test builds" row (P8, provisional); the pref stays in the module, off. Strings: `R.string.twinport_updater_auto_check`, `twinport_updater_check_now`. Read `updater.settingsState`: if `showCheckNow` is false, draw `infoLine` (information, not focusable) in place of the check row. No widgets come from the module.
 3. **Launcher screen only:** call `checkIfDue` from the launcher's `onResume`. Never from a game session, never from a service.
 4. **Manual button:** the "Check for updates now" row.
 5. **`needsReimport`:** apps with an import flow return a `ReimportHandler` from `UpdateUi.reimport`: `offerSaveExport(proceed)` shows the save-export offer (ADR 0006) before the download, `onNeedsReimport()` sends the user to the IMPORT flow on the first launcher screen after the update. Apps with no import flow (Sisyphus, Ay Caramba) leave it `null`; nothing waits on it.
@@ -37,10 +38,11 @@ val ui = object : UpdateUi {
     override val reimport: ReimportHandler? = null          // or your handler
     override fun showAvailable(offer: UpdateOffer, choices: UpdateChoices) {
         // Draw your native dialog: offer.release.tag, offer.notes, buttons:
-        //   Update -> choices.update(), Later -> choices.later(), Skip this version -> choices.skipThisVersion()
+        //   Update -> choices.update(), Later -> choices.later(), Skip this version -> choices.skipThisVersion() (offer screen only)
     }
-    override fun showProgress(done: Long, total: Long) { /* bar; total is -1 when unknown */ }
-    override fun showError(message: String) { /* native error panel */ }
+    override fun showProgress(done: Long, total: Long) { /* bar with CANCEL -> updater.cancelDownload(); total is -1 when unknown */ }
+    override fun showCancelled() { /* back to Settings */ }
+    override fun showError(reason: UpdateFailure, message: String) { /* words per reason; SIGNATURE_MISMATCH: BACK only */ }
     override fun showUpToDate() { /* manual check only */ }
     override fun showCheckProblem(result: CheckResult) { /* manual check only */ }
     override fun showNeedsInstallPermission(openSettings: () -> Unit) { /* explain, then openSettings() on OK */ }
@@ -72,7 +74,7 @@ Needs a debuggable build of the app with `apiBase` set (ignored in release build
 
 ## Obtainium (recommended route)
 
-Obtainium works with our GitHub Releases as they are. Users who prefer it can leave the in-app check off (it is off by default when Obtainium installed the app). Put the button in each repo's README:
+Obtainium works with our GitHub Releases as they are. Users who prefer it can leave the in-app check off (it is off by default for everyone, P7). Put the button in each repo's README:
 
 ```
 uv run --project tools portkit obtainium-badge twinportgames twinport-sisyphus Sisyphus
@@ -90,4 +92,4 @@ F-Droid does not apply for now (series-key APKs that need the user's game files)
 
 ## Tests
 
-`./gradlew :twinport-updater:test` from `android/` (inside the build lock, `--max-workers=2`). JVM tests cover version comparison, throttle, off switch, skip, parsing (including malformed input), pre-release filtering, SHA and certificate mismatch (certificates behind the `CertSource` interface), the pin, the debug-only base-URL override and install-source detection. `uv run --project tools pytest` covers the portkit commands.
+`./gradlew :twinport-updater:test` from `android/` (inside the build lock, `--max-workers=2`). JVM tests cover version comparison, throttle, off switch and its off default, skip, download cancel, the managed settings state (`TwinportUpdaterTest`), parsing (including malformed input), pre-release filtering, SHA and certificate mismatch (certificates behind the `CertSource` interface), the pin, the debug-only base-URL override and install-source detection. `uv run --project tools pytest` covers the portkit commands.

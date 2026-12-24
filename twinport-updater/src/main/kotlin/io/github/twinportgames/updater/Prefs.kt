@@ -17,8 +17,8 @@ class MemoryStore : KeyValueStore {
 }
 
 /** The updater's persisted settings. Plain booleans and longs, so an app's own settings rows can bind to them. */
-class UpdatePrefs(private val store: KeyValueStore, private val autoCheckDefault: Boolean = true) {
-    /** Off switch for the automatic check. On by default, but off by default when a known update manager installed the app. The user's explicit choice always wins. */
+class UpdatePrefs(private val store: KeyValueStore, private val autoCheckDefault: Boolean = false) {
+    /** Switch for the automatic check. Off by default (P7, provisional: docs/provisional-picks.md), so no request is made until the user turns it on or taps the manual check. */
     var autoCheck: Boolean
         get() = store.getBoolean(AUTO_CHECK, autoCheckDefault)
         set(v) = store.putBoolean(AUTO_CHECK, v)

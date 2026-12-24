@@ -13,7 +13,16 @@ interface CertSource {
 }
 
 class UpdateException(val reason: Reason, message: String, cause: Throwable? = null) : Exception(message, cause) {
-    enum class Reason { NETWORK, SIZE_MISMATCH, SHA_MISMATCH, CERT_UNREADABLE, CERT_MISMATCH, CERT_PIN_MISMATCH, NOT_ALLOWED }
+    enum class Reason { NETWORK, STORAGE, SIZE_MISMATCH, SHA_MISMATCH, CERT_UNREADABLE, CERT_MISMATCH, CERT_PIN_MISMATCH, NOT_ALLOWED, CANCELLED }
+
+    /** What the app's error screen says (one plain sentence per value). */
+    val failure: UpdateFailure get() = when (reason) {
+        Reason.NETWORK -> UpdateFailure.NETWORK
+        Reason.STORAGE -> UpdateFailure.STORAGE
+        Reason.SIZE_MISMATCH, Reason.SHA_MISMATCH, Reason.CERT_UNREADABLE -> UpdateFailure.VERIFY_FAILED
+        Reason.CERT_MISMATCH, Reason.CERT_PIN_MISMATCH -> UpdateFailure.SIGNATURE_MISMATCH
+        Reason.NOT_ALLOWED, Reason.CANCELLED -> UpdateFailure.OTHER
+    }
 }
 
 object Sha256 {
@@ -31,23 +40,39 @@ object Sha256 {
     }
 }
 
+/** Handle for stopping an in-progress download (P10). Thread-safe. */
+class CancelToken {
+    @Volatile var cancelled = false
+        private set
+    fun cancel() { cancelled = true }
+}
+
+private class CancelledIOException : IOException("cancelled")
+
 class UpdateDownloader(
     private val config: UpdaterConfig,
     private val fetcher: Fetcher,
     private val certs: CertSource,
 ) {
     /**
-     * Downloads the offer's APK to [dest] and verifies it. On ANY failure [dest] is deleted and an [UpdateException] thrown.
+     * Downloads the offer's APK to [dest] and verifies it. [cancel] stops it at the next chunk (reason CANCELLED). On ANY failure [dest] is deleted and an [UpdateException] thrown.
      * Returns [dest] only for an APK whose SHA-256 matches and whose signer equals the installed app's (and the pin, if set).
      */
-    fun download(offer: UpdateOffer, dest: File, onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
+    fun download(offer: UpdateOffer, dest: File, cancel: CancelToken = CancelToken(), onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
         try {
+            if (cancel.cancelled) throw UpdateException(UpdateException.Reason.CANCELLED, "cancelled")
             if (!UpdateUrls.isOwnAsset(config, offer.apk.url)) throw UpdateException(UpdateException.Reason.NOT_ALLOWED, "asset URL not allowed")
             dest.parentFile?.mkdirs()
             dest.delete()
             try {
-                fetcher.download(offer.apk.url, dest, onProgress)
+                fetcher.download(offer.apk.url, dest) { d, t ->
+                    onProgress(d, t)
+                    if (cancel.cancelled) throw CancelledIOException()
+                }
+            } catch (e: CancelledIOException) {
+                throw UpdateException(UpdateException.Reason.CANCELLED, "cancelled", e)
             } catch (e: IOException) {
+                if (UpdateFailure.looksLikeFullDisk(e)) throw UpdateException(UpdateException.Reason.STORAGE, "not enough space: ${e.message}", e)
                 throw UpdateException(UpdateException.Reason.NETWORK, "download failed: ${e.message}", e)
             }
             if (offer.apk.size > 0 && dest.length() != offer.apk.size) {

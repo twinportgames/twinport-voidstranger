@@ -25,8 +25,8 @@ class UpdateInstaller(context: Context) {
         )
     }
 
-    /** [onResult] gets (success, message). On success the process is normally replaced by the new version. */
-    fun install(apk: File, onResult: (Boolean, String?) -> Unit) {
+    /** [onResult] gets (success, message, failure). [failure] is STORAGE when the device is full, else OTHER; null on success. On success the process is normally replaced by the new version. */
+    fun install(apk: File, onResult: (Boolean, String?, UpdateFailure?) -> Unit) {
         val installer = app.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(app.packageName)
@@ -42,10 +42,12 @@ class UpdateInstaller(context: Context) {
                         else i.getParcelableExtra(Intent.EXTRA_INTENT)
                         confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(app::startActivity)
                     }
-                    PackageInstaller.STATUS_SUCCESS -> { app.unregisterReceiver(this); onResult(true, null) }
+                    PackageInstaller.STATUS_SUCCESS -> { app.unregisterReceiver(this); onResult(true, null, null) }
                     else -> {
                         app.unregisterReceiver(this)
-                        onResult(false, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+                        val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                        val failure = if (status == PackageInstaller.STATUS_FAILURE_STORAGE) UpdateFailure.STORAGE else UpdateFailure.OTHER
+                        onResult(false, i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE), failure)
                     }
                 }
             }
@@ -69,7 +71,7 @@ class UpdateInstaller(context: Context) {
         } catch (e: Exception) {
             runCatching { app.unregisterReceiver(receiver) }
             runCatching { installer.abandonSession(id) }
-            onResult(false, e.message)
+            onResult(false, e.message, if (UpdateFailure.looksLikeFullDisk(e)) UpdateFailure.STORAGE else UpdateFailure.OTHER)
         }
     }
 }

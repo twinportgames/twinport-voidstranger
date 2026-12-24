@@ -10,7 +10,7 @@ class CheckerTest {
     private val fetcher = FakeFetcher()
     private val clock = Clock()
     private val store = MemoryStore()
-    private val prefs = UpdatePrefs(store)
+    private val prefs = UpdatePrefs(store).also { it.autoCheck = true } // the default is off (P7)
 
     private fun config(installed: Long = 1, sdk: Int = 34) = UpdaterConfig(repo, installed, sdk)
     private fun checker(installed: Long = 1, sdk: Int = 34) = UpdateChecker(config(installed, sdk), prefs, fetcher, clock)
@@ -133,16 +133,16 @@ class CheckerTest {
         assertTrue(UpdateUrls.isAllowedRedirect(c, "https://objects.githubusercontent.com/x"))
     }
 
-    @Test fun managedInstallDefaultsAutoCheckOff() {
+    @Test fun autoCheckOffByDefaultManagedOrNot() {
         val label = InstallSource.managerLabel(FakeInstallSource("dev.imranr.obtainium"))
         assertEquals("Obtainium", label)
-        val managed = UpdatePrefs(MemoryStore(), autoCheckDefault = label == null)
+        val managed = UpdatePrefs(MemoryStore())
         assertFalse(managed.autoCheck)
         managed.autoCheck = true // explicit toggle wins
         assertTrue(managed.autoCheck)
         // the manual check always works
         latest(publish("v2", 2))
-        val c = UpdateChecker(config(), UpdatePrefs(MemoryStore(), autoCheckDefault = false), fetcher, clock)
+        val c = UpdateChecker(config(), UpdatePrefs(MemoryStore()), fetcher, clock)
         assertEquals(CheckResult.Disabled, c.check(true))
         assertTrue(c.check(false) is CheckResult.Available)
     }
@@ -153,6 +153,6 @@ class CheckerTest {
         assertNull(InstallSource.managerLabel(FakeInstallSource("com.android.vending")))
         assertNull(InstallSource.managerLabel(FakeInstallSource(null)))
         assertEquals("X", InstallSource.managerLabel(FakeInstallSource("a.b"), mapOf("a.b" to "X")))
-        assertTrue(UpdatePrefs(MemoryStore()).autoCheck)
+        assertFalse("auto-check is off by default (P7, provisional)", UpdatePrefs(MemoryStore()).autoCheck)
     }
 }

@@ -37,6 +37,17 @@ class TwinportUpdater internal constructor(
     /** "Updates managed by Obtainium", for the Settings row, or null when no manager installed the app. */
     val managedByText: String? get() = managerLabel?.let { managedFormat.format(it) }
 
+    /** What Settings shows: the manual-check row, or the manager info line instead of it (P9). Detection is [managerLabel]. */
+    val settingsState: UpdaterSettingsState get() = UpdaterSettingsState(managerLabel == null, managedByText, managerLabel)
+
+    @Volatile private var cancelToken: CancelToken? = null
+
+    /** True from the start of the download until it ends, fails or is cancelled. */
+    val isDownloading: Boolean get() = cancelToken != null
+
+    /** Stops the download in progress (P10), if any. [UpdateUi.showCancelled] follows. */
+    fun cancelDownload() { cancelToken?.cancel() }
+
     /** Daily-throttled check that honours the off switch and skip-version. Silent on every problem. */
     fun checkIfDue(ui: UpdateUi) = run(ui, automatic = true)
 
@@ -77,21 +88,27 @@ class TwinportUpdater internal constructor(
             ui.showNeedsInstallPermission { inst.openPermissionSettings() }
             return
         }
+        val token = CancelToken()
+        cancelToken = token
         background {
             val apk = File(cacheDir, "twinport-update.apk")
             try {
-                downloader.download(offer, apk) { d, t -> post { ui.showProgress(d, t) } }
+                downloader.download(offer, apk, token) { d, t -> post { if (!token.cancelled) ui.showProgress(d, t) } }
             } catch (e: UpdateException) {
-                post { busy.set(false); ui.showError(e.message ?: e.reason.name) }
+                post {
+                    cancelToken = null; busy.set(false)
+                    if (e.reason == UpdateException.Reason.CANCELLED) ui.showCancelled() else ui.showError(e.failure, e.message ?: e.reason.name)
+                }
                 return@background
             }
+            post { cancelToken = null }
             post {
                 if (offer.needsReimport) prefs.pendingReimportCode = offer.versionCode
                 ui.showInstalling()
-                inst?.install(apk) { ok, msg ->
+                inst?.install(apk) { ok, msg, failure ->
                     post {
                         busy.set(false)
-                        if (!ok) { prefs.pendingReimportCode = 0; apk.delete(); ui.showError(msg ?: "install failed") }
+                        if (!ok) { prefs.pendingReimportCode = 0; apk.delete(); ui.showError(failure ?: UpdateFailure.OTHER, msg ?: "install failed") }
                     }
                 }
             }
@@ -125,7 +142,7 @@ class TwinportUpdater internal constructor(
             val main = Handler(Looper.getMainLooper())
             val pool = Executors.newSingleThreadExecutor { Thread(it, "twinport-updater").apply { isDaemon = true } }
             return TwinportUpdater(
-                config, UpdatePrefs(SharedPrefsStore(app), autoCheckDefault = label == null), label,
+                config, UpdatePrefs(SharedPrefsStore(app)), label,
                 HttpUrlFetcher(config), PackageManagerCertSource(app), UpdateInstaller(app), app.cacheDir,
                 { main.post(it) }, { pool.execute(it) }, app.getString(R.string.twinport_updater_managed_by),
             )

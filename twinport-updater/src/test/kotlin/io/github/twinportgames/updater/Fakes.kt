@@ -7,12 +7,15 @@ class FakeFetcher : Fetcher {
     val texts = HashMap<String, String>()
     val files = HashMap<String, ByteArray>()
     val requested = ArrayList<String>()
+    /** When set, [download] throws it after the request is recorded. */
+    var downloadError: IOException? = null
     override fun getText(url: String): String {
         requested += url
         return texts[url] ?: throw IOException("HTTP 404 $url")
     }
     override fun download(url: String, dest: File, onProgress: (Long, Long) -> Unit) {
         requested += url
+        downloadError?.let { throw it }
         val b = files[url] ?: throw IOException("HTTP 404 $url")
         dest.writeBytes(b)
         onProgress(b.size.toLong(), b.size.toLong())
