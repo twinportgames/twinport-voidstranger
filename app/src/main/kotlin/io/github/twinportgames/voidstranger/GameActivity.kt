@@ -222,7 +222,10 @@ class GameActivity : Activity(), RunnerHost.Listener {
         drawerHost?.setBackgroundColor(sh.bg)
     }
 
-    /** Copies the game surface and cuts the 224 x 128 playfield out of it at the game's own pixel size (a SHOT, one to one). */
+    /**
+     * Copies the game surface at the game's own pixel size, 224 x 144: the playfield (a SHOT, one to one) and the HUD row below it,
+     * which the companion cuts off and reads the floor label from.
+     */
     private fun captureGame(onResult: (NativeImage?) -> Unit) {
         val sv = gameSurface
         if (sv == null || sv.width <= 0 || sv.height <= 0) { onResult(null); return }
@@ -230,13 +233,13 @@ class GameActivity : Activity(), RunnerHost.Listener {
         val bmp = android.graphics.Bitmap.createBitmap(sv.width, sv.height, android.graphics.Bitmap.Config.ARGB_8888)
         android.view.PixelCopy.request(sv, bmp, { result ->
             val out = if (result == android.view.PixelCopy.SUCCESS) {
-                val px = IntArray(224 * 128)
-                for (j in 0 until 128) for (i in 0 until 224) {
+                val px = IntArray(224 * 144)
+                for (j in 0 until 144) for (i in 0 until 224) {
                     val sx = (vp[0] + (i * vp[2] + vp[2] / 2) / 224).coerceIn(0, bmp.width - 1)
                     val sy = (vp[1] + (j * vp[3] + vp[3] / 2) / 144).coerceIn(0, bmp.height - 1)
                     px[j * 224 + i] = bmp.getPixel(sx, sy) or (0xFF shl 24)
                 }
-                NativeImage(224, 128, px)
+                NativeImage(224, 144, px)
             } else null
             bmp.recycle()
             handler.post { onResult(out) }

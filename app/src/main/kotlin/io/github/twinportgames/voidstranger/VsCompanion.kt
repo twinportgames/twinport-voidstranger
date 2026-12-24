@@ -40,7 +40,10 @@ interface CompanionHost {
     fun notesDir(): File
     fun dataWinPath(): String?
     fun fpsEnabled(): Boolean
-    /** The game picture as the player sees it, the 224 x 128 playfield at its own pixel size; null on failure. */
+    /**
+     * The game picture as the player sees it, at its own pixel size: 224 x 144, the playfield with the HUD row below it (the row is
+     * blank while the HUD is on the companion screen). A 224 x 128 picture is taken as the playfield alone. Null on failure.
+     */
     fun captureGame(onResult: (NativeImage?) -> Unit)
     /**
      * Typing mode of the companion window (twinport-companion-focus): on while a note is typed, off on done, Back or a tap outside.
@@ -100,6 +103,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     private var floor = -1
     private var hudShown = false
+    /** The game's HUD exists right now, on either screen: only then does a SHOT get a floor label. */
+    private var hudExists = false
     private var hudImage: NativeImage? = null
     private var fps = 0
     private var drawerOpen = false
@@ -167,7 +172,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         val img = if (hud && host.wide) s.hud?.let(NativeImage::fromHostRgba)?.let { if (it.h >= 16) NativeImage(it.w, 16, IntArray(it.w * 16) { i -> it.pixels[(15 - i / it.w) * it.w + i % it.w] }) else null } else null
         val hudKey = hud && host.wide
         if (newFloor != floor || hudKey != hudShown || fps != s.fps || img?.pixels?.contentHashCode() != hudImage?.pixels?.contentHashCode()) dirty = true
-        floor = newFloor; hudShown = hudKey; hudImage = img; fps = s.fps
+        floor = newFloor; hudShown = hudKey; hudExists = hud; hudImage = img; fps = s.fps
         if (dirty && !closed) nativeView.redraw()
     }
 
@@ -247,10 +252,21 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
 
     // ---- SHOT ----
 
+    /**
+     * The floor label goes onto the picture as it is taken, so older shots stay as they are. It is the game's own HUD row pixels, not
+     * the probed number: a floor the game masks is masked here too, and with no HUD there is no label (see [ShotStamp]).
+     */
     private fun shot() {
         commitEdit()
         val p = ensurePage()
-        host.captureGame { img ->
+        val hudNow = hudExists
+        val rowOnCompanion = if (hudShown) hudImage?.let { NativeImage(it.w, it.h, IntArray(it.pixels.size) { i -> shades.map(it.pixels[i]) }) } else null
+        host.captureGame { picture ->
+            val img = picture?.let { pic ->
+                val (field, rowInPicture) = ShotStamp.split(pic)
+                val row = if (!hudNow) null else rowOnCompanion ?: if (!host.wide) rowInPicture else null
+                ShotStamp.stamp(field, row?.let(ShotStamp::floorLabel))
+            }
             if (closed) return@captureGame
             if (img == null) { flash("SHOT FAILED"); return@captureGame }
             p.hasSnapshot = true; edited()
@@ -387,14 +403,18 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         look.art?.arrowLeft?.let { bm.blit(it, 0, 76, s) }; look.art?.arrowRight?.let { bm.blit(it, 240, 76, s) }
         if (pageMenu) {
             val labels = listOf("MOVE <", "MOVE >", "DELETE PAGE", "BACK")
-            for (i in 0 until 4) button(bm, Hit(MENU_X[i], rowY, MENU_W[i], 18, "pm$i"), labels[i])
+            val n = notebook.pages.size
+            for (i in 0 until 4) button(bm, Hit(MENU_X[i], rowY, MENU_W[i], 18, "pm$i"), labels[i], enabled = i > 1 || PageMenuRules.canMove(notebook.index, n, if (i == 0) -1 else 1))
+            // The menu takes the whole row, so the page counter moves onto the page's bottom edge and follows every MOVE press.
+            val at = PageMenuRules.positionText(notebook.index, n); val bw = f.width(at) + 8
+            bm.rect(pageX + (PageRender.W - bw) / 2, pageY + PageRender.H - 18, bw, 18, s.ink); f.drawCentered(bm, pageX + PageRender.W / 2, pageY + PageRender.H - 17, at, s.bg)
             return
         }
-        if (confirm.isOpen) { f.drawCentered(bm, 128, rowY + 2, "page ${notebook.index + 1}/${notebook.pages.size}", s.dim); return }
+        if (confirm.isOpen) { f.drawCentered(bm, 128, rowY + 2, PageMenuRules.positionText(notebook.index, notebook.pages.size), s.dim); return }
         button(bm, Hit(16, rowY, 40, 18, "add"), "+")
         // "page N/M" opens the page menu, so it is a button like the others
         if (p == null) f.drawCentered(bm, 128, rowY + 2, "no pages", s.ink)
-        else button(bm, Hit(72, rowY, 112, 18, "label"), "page ${notebook.index + 1}/${notebook.pages.size}")
+        else button(bm, Hit(72, rowY, 112, 18, "label"), PageMenuRules.positionText(notebook.index, notebook.pages.size))
         if (notebook.canUndoDelete) button(bm, Hit(192, rowY, 48, 18, "undo"), "UNDO")
         else p?.tag?.let { f.drawRight(bm, 240, rowY + 2, it, s.dim) }
     }

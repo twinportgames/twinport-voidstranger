@@ -25,3 +25,17 @@ class PageMenuRulesTest {
         assertTrue(PageMenuRules.MENU_HIT_H >= 20)
     }
 }
+
+class PagePositionTest {
+    @Test fun thePositionIsThePageCounterInPlainText() {
+        org.junit.Assert.assertEquals("page 3/7", PageMenuRules.positionText(index = 2, count = 7))
+    }
+
+    @Test fun aPageAtAnEndCannotMoveFurther() {
+        assertFalse(PageMenuRules.canMove(index = 0, count = 7, d = -1))
+        assertTrue(PageMenuRules.canMove(index = 0, count = 7, d = 1))
+        assertFalse(PageMenuRules.canMove(index = 6, count = 7, d = 1))
+        assertTrue(PageMenuRules.canMove(index = 6, count = 7, d = -1))
+        assertFalse(PageMenuRules.canMove(index = 0, count = 1, d = 1))
+    }
+}
