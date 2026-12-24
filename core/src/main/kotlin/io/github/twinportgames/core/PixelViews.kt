@@ -129,20 +129,24 @@ class PixelButton(context: Context, private val label: () -> String, private val
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
-        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect); invalidate()
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (!gainFocus) confirm.cancel() // losing focus cancels a press
+        invalidate()
     }
 
+    override fun onDetachedFromWindow() { confirm.cancel(); super.onDetachedFromWindow() }
+
     private fun isConfirmKey(keyCode: Int) = keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER || keyCode == android.view.KeyEvent.KEYCODE_ENTER || keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A
-    private var confirmDown = false
+    private val confirm = ConfirmPress()
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (isConfirmKey(keyCode)) { if (event.repeatCount == 0) confirmDown = true; return true }
+        if (isConfirmKey(keyCode)) { confirm.down(event.repeatCount); return true }
         return super.onKeyDown(keyCode, event)
     }
 
     /** Only a full press taps: the release of a press that started in another window (the game's Quit) must not trigger a button here. */
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (isConfirmKey(keyCode)) { if (confirmDown) { confirmDown = false; onTap() }; return true }
+        if (isConfirmKey(keyCode)) { if (confirm.up(event.isCanceled)) onTap(); return true }
         return super.onKeyUp(keyCode, event)
     }
 
@@ -163,6 +167,19 @@ class PixelButton(context: Context, private val label: () -> String, private val
     fun update() { requestLayout(); invalidate() }
 
     override fun performClick(): Boolean = super.performClick()
+}
+
+/**
+ * Key-press ownership for a button (pure, tested): it acts only on a key-up whose key-down it saw, never on a canceled key-up,
+ * and a press is dropped when the button loses focus. Same root cause as Sisyphus eba037a and Ay Caramba's PixelButton (24 Dec):
+ * the key-up of a press that opened this screen, or went to another view, must not press the focused button.
+ */
+class ConfirmPress {
+    private var down = false
+    fun down(repeat: Int) { if (repeat == 0) down = true }
+    /** True when this key-up completes a press this button saw start. */
+    fun up(canceled: Boolean): Boolean { val mine = down && !canceled; down = false; return mine }
+    fun cancel() { down = false }
 }
 
 /** A strip of 2x2-pixel checker dither, the one decoration the companion screen uses. */
