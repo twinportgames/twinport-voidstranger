@@ -70,8 +70,13 @@ object TextEntryRules {
 /** The note's edit view. Back while the keyboard is up goes to the keyboard first; this sees it before the keyboard does and ends the note instead. */
 private class NoteEdit(context: Context) : EditText(context) {
     var onBack: (() -> Unit)? = null
+    private val backPress = io.github.twinportgames.core.ConfirmPress() // only a Back press that started here ends the note
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && onBack != null) { onBack?.invoke(); return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) backPress.down(event.repeatCount)
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && onBack != null) {
+            if (backPress.up(event.isCanceled)) onBack?.invoke()
+            return true
+        }
         return super.onKeyPreIme(keyCode, event)
     }
 }
