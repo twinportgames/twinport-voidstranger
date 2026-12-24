@@ -86,6 +86,10 @@ The screenshots show Void Stranger running, all from the very start of the game 
 
 The runner's bitwise operators now work on 64-bit integers as GameMaker's do (patches 0013 and 0014, a native test in `tests/native/run_bitwise_test.sh` inside the Butterscotch checkout). Behaviour that depends on random numbers, or on any other bitwise arithmetic, may change slightly: it now matches the PC game.
 
+## AI disclosure
+
+This project's code, documentation and companion designs were written largely with AI coding assistants (Anthropic's Claude), directed, tested on real hardware and approved by a human maintainer. No game assets are included or generated; game content is read from your own copy at run time.
+
 ## Credits
 
 - **Void Stranger** by System Erasure (not included).
