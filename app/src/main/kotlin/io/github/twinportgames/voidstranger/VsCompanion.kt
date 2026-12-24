@@ -328,7 +328,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
         add(pageRect())
         if (mode == Mode.BROWSE) {
             add(Hit(0, 64, 16, 40, "left")); add(Hit(240, 64, 16, 40, "right"))
-            if (pageMenu) { for (i in 0 until 4) add(Hit(MENU_X[i], rowY, MENU_W[i], 18, "pm$i")) }
+            if (pageMenu) { for (i in 0 until 4) add(Hit(MENU_X[i], rowY - 1, MENU_W[i], PageMenuRules.MENU_HIT_H, "pm$i")) }
             else if (!confirm.isOpen) {
                 add(Hit(16, rowY, 40, 18, "add")); add(Hit(72, rowY, 112, 18, "label"))
                 if (notebook.canUndoDelete) add(Hit(192, rowY, 48, 18, "undo"))
@@ -464,7 +464,8 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
                 val was = pressed; pressed = null
                 // A tap that hits no button, or a button other than the page in WRITE, ends the note (the keyboard goes with it).
                 if (TextEntryRules.touchCommits(editActive, id == "page" && mode == Mode.EDIT && tool == Tool.WRITE)) commitEdit()
-                if (id != null && id == was) tap(id, x, y) else nativeView.redraw()
+                if (PageMenuRules.tapClosesMenu(pageMenu, id)) { pageMenu = false; nativeView.redraw() } // outside the menu: close it, do nothing else
+                else if (id != null && id == was) tap(id, x, y) else nativeView.redraw()
             }
             MotionEvent.ACTION_CANCEL -> { pressed = null; nativeView.redraw() }
         }
@@ -482,7 +483,7 @@ class VsCompanion(context: Context, private val host: CompanionHost) {
             "pm1" -> { if (notebook.moveCurrent(1)) changed() }
             "pm2" -> { pageMenu = false; confirm.open() }
             "pm3" -> pageMenu = false
-            "page" -> if (mode == Mode.BROWSE) { ensurePage(); mode = Mode.EDIT; tool = Tool.PEN }
+            "page" -> if (mode == Mode.BROWSE) { ensurePage(); mode = Mode.EDIT; pageMenu = false; tool = Tool.PEN }
                 else if (tool == Tool.WRITE) { val p = ensurePage(); val q = PageRender.toNorm(p, x - pageX, y - pageY); val n = noteAt(p, x - pageX, y - pageY); beginEdit(n, q[0], q[1]) }
             "tb0" -> { commitEdit(); tool = Tool.WRITE }
             "tb1" -> shot()
